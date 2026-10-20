@@ -2,7 +2,7 @@
  * Toda a persistência passa pelo objecto DB definido em db.js.
  * Os gráficos passam pelo objecto Chart definido em chart.js. */
 
-const APP_VERSION = 'v16';
+const APP_VERSION = 'v18';
 
 /* A unidade de cada movimento é o que permite somar e comparar entre WODs.
  * Sem ela, "400" tanto são metros de corrida como repetições. */
@@ -43,11 +43,11 @@ const BAND_RANGES = {
 };
 
 const INTENTS = {
-  leve:      { label: 'Leve',      color: '#6E8AA8' },
-  moderado:  { label: 'Moderado',  color: '#4A90D9' },
-  pesado:    { label: 'Pesado',    color: '#C2543E' },
-  teste:     { label: 'Teste PR',  color: '#E9E7E2' },
-  '':        { label: 'Sem referência', color: '#5C6675' }
+  leve:      { label: 'Leve',      color: '#8B93A7' },
+  moderado:  { label: 'Moderado',  color: '#FFA552' },
+  pesado:    { label: 'Pesado',    color: '#FF4D6A' },
+  teste:     { label: 'Teste PR',  color: '#F5F5F7' },
+  '':        { label: 'Sem referência', color: '#63656E' }
 };
 
 const INTENT_ORDER = ['leve', 'moderado', 'pesado', 'teste', ''];
@@ -150,6 +150,7 @@ async function renderSessionList() {
   wodNamesSeen = Array.from(names).sort();
 
   details.forEach((d) => list.appendChild(buildCard(d)));
+  renderWeekStrip(sessions);
 }
 
 function buildCard({ session, sets, wods }) {
@@ -1225,11 +1226,13 @@ async function removeBodyMetric() {
  * uma repetição, para 5×100 e 3×110 ficarem na mesma escala. */
 function epley(weightKg, reps) {
   if (!weightKg || !reps) return 0;
+  // Uma repetição já é o máximo: a fórmula daria +3%, que não existe.
+  if (reps === 1) return weightKg;
   return weightKg * (1 + reps / 30);
 }
 
 let weeklyTarget = 5;        // alvo de sessões por semana, editável em Definições
-let currentLens = 'sessoes';
+let currentLens = 'resumo';
 let currentPeriodDays = 0;   // 0 = todos os treinos registados
 
 /* Só recalcula a lente visível: os gráficos das outras não estão no ecrã
@@ -1241,11 +1244,20 @@ async function renderEvolution() {
   document.querySelectorAll('#lens-picker .seg').forEach((b) => {
     b.classList.toggle('is-active', b.dataset.lens === currentLens);
   });
+  // Os filtros deslizam na horizontal: o activo tem de ficar à vista.
+  const activeLens = document.querySelector('#lens-picker .seg.is-active');
+  if (activeLens) activeLens.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
+  if (currentLens === 'resumo') {
+    await renderOverview();
+    return;
+  }
 
   if (currentLens === 'sessoes') {
     const sessions = await DB.getSessions();
-    await loadHrProfile();
+    await loadCompareProfile();
     renderSessionsLens(sessions);
+    renderLoadSection(sessions);
     return;
   }
 
@@ -1261,6 +1273,7 @@ async function renderEvolution() {
     });
     renderStrengthSection(allSets, dateBySession, intentBySession);
     renderVolumeSection(allSets, dateBySession);
+    await renderPatternSection(allSets, dateBySession);
     return;
   }
 
@@ -1274,7 +1287,7 @@ async function renderEvolution() {
       dateBySession[s.id] = s.date;
       sessionById[s.id] = s;
     });
-    await loadHrProfile();
+    await loadCompareProfile();
     renderWodSection(allWods, dateBySession, sessionById);
     renderMoveSection(allWods, dateBySession);
     return;
@@ -1287,6 +1300,7 @@ async function renderEvolution() {
   renderMeasureSection(body);
   renderDietAnalysis(body);
   await renderMetabolism(body, sessionsForBmr);
+  await renderForecast(body, sessionsForBmr);
 }
 
 /* ---------- Lente: sessões ---------- */
@@ -1968,10 +1982,13 @@ function renderLiftsTable(working, dateBySession) {
       }
     }
 
+    // Movimentos sem carga mostram-se na sua unidade: a prancha é em
+    // segundos, a bicicleta em calorias — não em "reps".
+    const unit = UNITS[exerciseUnit(id)] || 'reps';
     return {
       name: exerciseName(id),
-      best: useReps ? Math.round(best) + ' reps' : best.toFixed(1),
-      last: useReps ? lastSet.reps + ' reps' : lastSet.weightKg + ' kg',
+      best: useReps ? Math.round(best) + ' ' + unit : best.toFixed(1),
+      last: useReps ? lastSet.reps + ' ' + unit : lastSet.weightKg + ' kg',
       days: days,
       trend: trend
     };
@@ -2121,8 +2138,8 @@ function kcalPerMin(session) {
 const OUTCOMES = {
   rxIn:      { label: 'Rx · dentro',     short: 'R✓', color: 'var(--load)' },
   rxOut:     { label: 'Rx · cap',        short: 'R✕', color: 'var(--oxide)' },
-  scaledIn:  { label: 'Scaled · dentro', short: 'S✓', color: '#6E8AA8' },
-  scaledOut: { label: 'Scaled · cap',    short: 'S✕', color: '#5C6675' }
+  scaledIn:  { label: 'Scaled · dentro', short: 'S✓', color: '#8B93A7' },
+  scaledOut: { label: 'Scaled · cap',    short: 'S✕', color: '#63656E' }
 };
 
 function outcomeKey(w) {
@@ -2217,20 +2234,27 @@ function renderMoveSection(allWods, dateBySession) {
 
 function renderWodSection(allWods, dateBySession, sessionById) {
   const select = $('#ev-wod');
-  const named = allWods.filter((w) => w.name);
 
-  const names = Array.from(new Set(named.map((w) => w.name))).sort();
+  // Grupos por movimentos (por omissão) ou por nome — ver compare.js.
+  // Nomes genéricos como "Hyrox" cobrem treinos diferentes; agrupar pelos
+  // movimentos é o que garante que se comparam tempos comparáveis.
+  document.querySelectorAll('#wod-group .seg').forEach((b) => {
+    b.classList.toggle('is-active', b.dataset.group === wodGroupMode);
+  });
+  const choices = wodChoices(allWods);
+  const names = choices.map((c) => c.key);
   const previous = select.value;
   select.innerHTML = '';
-  names.forEach((n) => {
+  choices.forEach((c) => {
     const opt = document.createElement('option');
-    opt.value = n;
-    opt.textContent = n;
+    opt.value = c.key;
+    opt.textContent = c.label;
     select.appendChild(opt);
   });
   if (names.indexOf(previous) >= 0) select.value = previous;
 
   const tbody = $('#wod-table').querySelector('tbody');
+  renderWodIntensity(allWods, sessionById);
 
   if (!names.length) {
     select.hidden = true;
@@ -2245,8 +2269,9 @@ function renderWodSection(allWods, dateBySession, sessionById) {
   select.hidden = false;
 
   const chosen = select.value || names[0];
-  const attempts = named
-    .filter((w) => w.name === chosen)
+  const group = choices.find((c) => c.key === chosen) || choices[0];
+  renderSimilar(group, allWods, dateBySession);
+  const attempts = group.wods
     .map((w) => ({ wod: w, date: dateBySession[w.sessionId], session: sessionById[w.sessionId] }))
     .filter((a) => a.date)
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -2555,6 +2580,11 @@ async function renderSettings() {
   $('#p-maxhr').value = await DB.getSetting('maxHr', '') || '';
   $('#p-resthr').value = await DB.getSetting('restingHr', '') || '';
   $('#p-weekly-target').value = String(weeklyTarget);
+  const dietKcal = await DB.getSetting('dietKcal', null);
+  const goalWeight = await DB.getSetting('goalWeight', null);
+  $('#p-diet-kcal').value = dietKcal != null ? dietKcal : '';
+  $('#p-goal-weight').value = goalWeight != null ? goalWeight : '';
+  $('#p-offplan').value = String(await DB.getSetting('offPlanKcal', 0));
 
   await loadHrProfile();
   $('#hr-hint').textContent = hrProfile.maxHr
@@ -2989,6 +3019,63 @@ function bindEvents() {
     await DB.setSetting('weeklyTarget', weeklyTarget);
     toast('Alvo: ' + weeklyTarget + ' sessões por semana');
   });
+  $('#p-diet-kcal').addEventListener('change', (ev) =>
+    DB.setSetting('dietKcal', numOrNull(ev.target.value)));
+  $('#p-goal-weight').addEventListener('change', (ev) =>
+    DB.setSetting('goalWeight', numOrNull(ev.target.value)));
+  $('#p-offplan').addEventListener('change', (ev) =>
+    DB.setSetting('offPlanKcal', Number(ev.target.value)));
+
+  // Botão central da barra: o atalho mais usado da app.
+  $('#btn-fab').addEventListener('click', () => openEditor(null));
+  $('#btn-goto-body').addEventListener('click', () => openBodyEditor(null));
+
+  // Atalhos do Resumo para as outras lentes.
+  document.querySelectorAll('[data-goto-lens]').forEach((b) => {
+    b.addEventListener('click', () => {
+      currentLens = b.dataset.gotoLens;
+      renderEvolution();
+      window.scrollTo(0, 0);
+    });
+  });
+
+  // Previsão de peso: os controlos só redesenham, não voltam à base de dados.
+  $('#fx-p').addEventListener('input', (ev) => {
+    forecastState.p = Number(ev.target.value);
+    drawForecast();
+  });
+  $('#fx-spw').addEventListener('input', (ev) => {
+    forecastState.spw = Number(ev.target.value);
+    drawForecast();
+  });
+  document.querySelectorAll('#fx-weeks .seg').forEach((b) => {
+    b.addEventListener('click', () => {
+      forecastState.weeks = Number(b.dataset.weeks);
+      drawForecast();
+    });
+  });
+  document.querySelectorAll('#wod-group .seg').forEach((b) => {
+    b.addEventListener('click', () => {
+      wodGroupMode = b.dataset.group;
+      $('#ev-wod').value = '';
+      renderEvolution();
+    });
+  });
+  document.querySelectorAll('#wod-int-sort .seg').forEach((b) => {
+    b.addEventListener('click', () => {
+      wodIntSort = b.dataset.sort;
+      document.querySelectorAll('#wod-int-sort .seg').forEach((x) =>
+        x.classList.toggle('is-active', x === b));
+      renderEvolution();
+    });
+  });
+  document.querySelectorAll('#fx-int .seg').forEach((b) => {
+    b.addEventListener('click', () => {
+      forecastState.intensity = Number(b.dataset.int);
+      drawForecast();
+    });
+  });
+  $('#fx-reset').addEventListener('click', resetForecastState);
 
   // Google Drive
   $('#btn-drive-backup').addEventListener('click', async () => {

@@ -10,7 +10,7 @@
  * Mesmo assim, incrementa CACHE_NAME sempre que alterares ficheiros:
  * e o que garante que a copia offline tambem fica actualizada. */
 
-const CACHE_NAME = 'treino-v16';
+const CACHE_NAME = 'treino-v18';
 
 const SHELL = [
   './',
@@ -19,10 +19,13 @@ const SHELL = [
   './js/db.js',
   './js/drive.js',
   './js/chart.js',
+  './js/overview.js',
+  './js/compare.js',
   './js/app.js',
   './manifest.json',
   './icons/icon-192.png',
-  './icons/icon-512.png'
+  './icons/icon-512.png',
+  './icons/icon-512-maskable.png'
 ];
 
 self.addEventListener('install', (ev) => {

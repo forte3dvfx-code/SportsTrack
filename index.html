@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#14171C">
+<meta name="theme-color" content="#070B16">
 <title>Registo de Treino</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
@@ -26,6 +26,13 @@
       <button class="btn-secondary" id="btn-banner-backup">Exportar</button>
     </div>
 
+    <div id="week-strip" class="week-strip"></div>
+    <div class="panel week-progress">
+      <div class="wp-top"><span>Alvo semanal</span><b id="wp-count"></b></div>
+      <div class="progress"><i id="wp-bar" style="width:0"></i></div>
+    </div>
+
+    <h2 class="section-title">Sessões <small id="sessions-count"></small></h2>
     <div id="session-list" class="list"></div>
 
     <p class="empty" id="empty-sessions" hidden>
@@ -64,18 +71,66 @@
 
   <!-- ============ SEPARADOR: EVOLUÇÃO ============ -->
   <section class="view" id="view-evolucao" data-view="evolucao" hidden>
-    <header class="topbar"><h1>Evolução</h1></header>
+    <header class="topbar hero-top">
+      <div>
+        <p class="greet"><span id="greet">Olá</span> · <span id="greet-date"></span></p>
+        <h1><span class="brand-mark" aria-hidden="true"></span>Evolução</h1>
+      </div>
+      <button class="icon-btn" id="btn-goto-body" aria-label="Registar peso">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 10a3 3 0 0 1 6 0M12 10l1.5-1.5"/></svg>
+      </button>
+    </header>
 
-    <!-- Três lentes sobre os mesmos dados, para não haver um scroll infinito -->
+    <!-- Lentes sobre os mesmos dados, para não haver um scroll infinito -->
     <div class="segmented" id="lens-picker" role="tablist">
-      <button class="seg is-active" data-lens="sessoes" role="tab">Sessões</button>
+      <button class="seg is-active" data-lens="resumo" role="tab">Resumo</button>
+      <button class="seg" data-lens="sessoes" role="tab">Sessões</button>
       <button class="seg" data-lens="forca" role="tab">Força</button>
       <button class="seg" data-lens="wod" role="tab">WOD</button>
       <button class="seg" data-lens="corpo" role="tab">Corpo</button>
     </div>
 
+    <!-- ---------- LENTE: RESUMO ---------- -->
+    <div data-lens-panel="resumo">
+      <section class="hero-card">
+        <div id="week-ring" class="hero-ring"></div>
+        <div id="week-stats" class="hero-stats"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Previsão de peso</h2>
+          <button class="link-btn" data-goto-lens="corpo">Simular ›</button>
+        </div>
+        <div id="forecast-mini"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Destaques</h2>
+        <div id="insights" class="insights"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Força estimada</h2>
+          <button class="link-btn" data-goto-lens="forca">Ver tudo ›</button>
+        </div>
+        <div id="lift-sparks" class="spark-list"></div>
+        <p class="hint">1RM estimado por sessão (fórmula de Epley). A percentagem
+        compara o melhor das 3 sessões mais recentes com as 3 anteriores. Toca
+        num movimento para o detalhe.</p>
+      </section>
+
+      <section class="panel">
+        <h2>Tempo de treino</h2>
+        <div id="chart-load" class="chart-host"></div>
+        <p class="hint">Minutos por semana nas últimas 12 semanas. A linha branca é a
+        média das últimas 4 semanas: mostra a tendência sem o ruído de uma semana má.</p>
+      </section>
+    </div>
+
     <!-- ---------- LENTE: SESSÕES ---------- -->
-    <div data-lens-panel="sessoes">
+    <div data-lens-panel="sessoes" hidden>
 
       <label class="field period-field">
         <span class="label">Período</span>
@@ -93,6 +148,13 @@
       </label>
 
       <div class="tiles" id="session-tiles"></div>
+
+      <section class="panel">
+        <h2>Carga de treino</h2>
+        <div class="tiles" id="trimp-tiles"></div>
+        <div id="chart-trimp" class="chart-host"></div>
+        <p class="hint" id="trimp-hint"></p>
+      </section>
 
       <section class="panel">
         <h2>Consistência</h2>
@@ -160,6 +222,15 @@
       </section>
 
       <section class="panel">
+        <h2>Por padrão de movimento</h2>
+        <div id="pattern-rows" class="pat-list"></div>
+        <p class="hint">Agrupa os exercícios pelo gesto (olímpicos, peso morto,
+        agachamento, puxar, empurrar, core) para comparares exercícios diferentes
+        que treinam o mesmo. Relativa = melhor 1RM estimado a dividir pelo teu peso
+        mais recente. Volume = carga × repetições nas últimas 4 semanas, contra as 4 anteriores.</p>
+      </section>
+
+      <section class="panel">
         <h2>Progressão de carga</h2>
         <select id="ev-exercise" aria-label="Movimento a analisar"></select>
         <div id="chart-strength" class="chart-host"></div>
@@ -181,6 +252,10 @@
     <div data-lens-panel="wod" hidden>
       <section class="panel">
         <h2>WOD</h2>
+        <div class="segmented small" id="wod-group">
+          <button type="button" class="seg is-active" data-group="moves">Agrupar por movimentos</button>
+          <button type="button" class="seg" data-group="name">Por nome</button>
+        </div>
         <select id="ev-wod" aria-label="WOD a analisar"></select>
         <div id="wod-strip" class="strip-host"></div>
         <div id="wod-matrix"></div>
@@ -196,7 +271,24 @@
         </div>
         <p class="hint" id="wod-intensity-hint">
         </p>
-        <p class="hint">Toca numa linha para ver o treino em detalhe.</p>
+        <p class="hint">Toca numa linha para ver o treino em detalhe. Por movimentos,
+        juntam-se WODs do mesmo formato que partilham pelo menos 60% dos
+        movimentos — nomes genéricos como "Hyrox" deixam de misturar treinos diferentes.</p>
+        <div id="wod-similar"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Intensidade de cada WOD</h2>
+        <div class="segmented small" id="wod-int-sort">
+          <button type="button" class="seg is-active" data-sort="recent">Mais recentes</button>
+          <button type="button" class="seg" data-sort="hard">Mais intensos</button>
+        </div>
+        <div class="tiles" id="wod-domain-tiles"></div>
+        <div id="wod-intensity-list" class="int-list"></div>
+        <p class="hint">Intensidade = carga cardíaca por minuto (pontos/min), que compara
+        WODs diferentes entre si. A FC e as calorias são as da sessão inteira, por isso
+        incluem a parte de força quando a houve. Compara de preferência dentro do mesmo
+        domínio de tempo: curtos, médios e longos esforçam o corpo de maneira diferente.</p>
       </section>
       <section class="panel">
         <h2>Movimento entre WODs</h2>
@@ -216,6 +308,41 @@
 
 
     <div data-lens-panel="corpo" hidden>
+      <section class="panel">
+        <h2>Previsão de peso</h2>
+        <div class="tiles" id="forecast-tiles"></div>
+        <div id="chart-forecast" class="chart-host"></div>
+        <div class="legend" id="forecast-legend"></div>
+
+        <div class="whatif" id="forecast-controls">
+          <p class="whatif-title">E se…</p>
+          <label class="slider">
+            <span class="slider-top"><span>Cumprir o plano</span><b id="fx-p-out"></b></span>
+            <input type="range" id="fx-p" min="0" max="100" step="5">
+          </label>
+          <label class="slider">
+            <span class="slider-top"><span>Treinos</span><b id="fx-spw-out"></b></span>
+            <input type="range" id="fx-spw" min="0" max="7" step="0.5">
+          </label>
+          <div class="slider">
+            <span class="slider-top"><span>Intensidade dos treinos</span></span>
+            <div class="segmented small" id="fx-int">
+              <button type="button" class="seg" data-int="0.8">Mais leve</button>
+              <button type="button" class="seg is-active" data-int="1">Como agora</button>
+              <button type="button" class="seg" data-int="1.2">Mais intensa</button>
+            </div>
+          </div>
+          <div class="segmented small" id="fx-weeks">
+            <button type="button" class="seg" data-weeks="4">4 sem</button>
+            <button type="button" class="seg" data-weeks="8">8 sem</button>
+            <button type="button" class="seg is-active" data-weeks="12">12 sem</button>
+            <button type="button" class="seg" data-weeks="26">6 meses</button>
+          </div>
+          <button type="button" class="btn-secondary" id="fx-reset">Repor os meus valores reais</button>
+        </div>
+        <p class="hint" id="forecast-hint"></p>
+      </section>
+
       <section class="panel">
         <h2>Peso corporal</h2>
         <div id="chart-weight" class="chart-host"></div>
@@ -334,6 +461,28 @@
         </label>
       </div>
       <p class="hint" id="hr-hint"></p>
+
+      <div class="row-2">
+        <label class="field">
+          <span class="label">Plano alimentar <em>kcal/dia</em></span>
+          <input type="number" id="p-diet-kcal" inputmode="numeric" min="0" step="10" placeholder="—">
+        </label>
+        <label class="field">
+          <span class="label">Peso objectivo <em>kg</em></span>
+          <input type="number" id="p-goal-weight" inputmode="decimal" min="0" step="0.1" placeholder="—">
+        </label>
+      </div>
+      <label class="field">
+        <span class="label">Nos dias fora do plano como…</span>
+        <select id="p-offplan">
+          <option value="0">O mesmo que gasto (manutenção)</option>
+          <option value="250">Mais 250 kcal</option>
+          <option value="500">Mais 500 kcal</option>
+          <option value="1000">Mais 1000 kcal</option>
+        </select>
+      </label>
+      <p class="hint">Usado na previsão de peso. O total do plano está normalmente
+      no documento do nutricionista; se não souberes, pergunta-lhe.</p>
 
       <label class="field">
         <span class="label">Alvo de sessões por semana</span>
@@ -594,10 +743,25 @@
 </main>
 
 <nav class="tabbar" id="tabbar">
-  <button class="tab is-active" data-target="evolucao">Evolução</button>
-  <button class="tab" data-target="treino">Treino</button>
-  <button class="tab" data-target="corpo">Corpo</button>
-  <button class="tab" data-target="definicoes">Definições</button>
+  <button class="tab is-active" data-target="evolucao">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V11M10 19V5M16 19v-6M22 19H2"/></svg>
+    <span>Evolução</span>
+  </button>
+  <button class="tab" data-target="treino">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7v10M3 9v6M18 7v10M21 9v6M6 12h12"/></svg>
+    <span>Treino</span>
+  </button>
+  <button class="fab" id="btn-fab" aria-label="Nova sessão">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+  <button class="tab" data-target="corpo">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M5 9h14M12 9v6M12 15l-3 6M12 15l3 6"/></svg>
+    <span>Corpo</span>
+  </button>
+  <button class="tab" data-target="definicoes">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>
+    <span>Definições</span>
+  </button>
 </nav>
 
 <div class="toast" id="toast" hidden></div>
@@ -605,6 +769,8 @@
 <script src="js/db.js"></script>
 <script src="js/drive.js"></script>
 <script src="js/chart.js"></script>
+<script src="js/overview.js"></script>
+<script src="js/compare.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
