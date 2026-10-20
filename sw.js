@@ -10,7 +10,7 @@
  * Mesmo assim, incrementa CACHE_NAME sempre que alterares ficheiros:
  * e o que garante que a copia offline tambem fica actualizada. */
 
-const CACHE_NAME = 'treino-v18';
+const CACHE_NAME = 'treino-v22';
 
 const SHELL = [
   './',
@@ -21,6 +21,7 @@ const SHELL = [
   './js/chart.js',
   './js/overview.js',
   './js/compare.js',
+  './js/potential.js',
   './js/app.js',
   './manifest.json',
   './icons/icon-192.png',

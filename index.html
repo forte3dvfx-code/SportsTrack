@@ -48,6 +48,11 @@
     </header>
     <section class="panel">
       <h2>Plano alimentar</h2>
+      <div class="segmented small" id="diet-mode">
+        <button type="button" class="seg is-active" data-mode="loss">Perda de peso</button>
+        <button type="button" class="seg" data-mode="maint">Manutenção</button>
+      </div>
+      <p class="diet-plan-note" id="diet-plan-note"></p>
       <div class="month-nav">
         <button class="btn-ghost" id="diet-prev" aria-label="Mês anterior">‹</button>
         <span id="diet-month"></span>
@@ -57,10 +62,13 @@
       <div class="legend">
         <span class="legend-item"><i class="diet-swatch yes"></i>Cumpri</span>
         <span class="legend-item"><i class="diet-swatch no"></i>Não cumpri</span>
-        <span class="legend-item"><i class="diet-swatch"></i>Por marcar</span>
+        <span class="legend-item"><i class="diet-swatch train"></i>Dia de treino</span>
       </div>
       <div class="tiles" id="diet-tiles"></div>
-      <p class="hint">Toca num dia para alternar entre cumpri, não cumpri e por marcar.</p>
+      <p class="hint">Toca num dia para o marcar como cumprido; toca outra vez para
+      desmarcar. Um dia sem marca conta como falhado (a partir do primeiro dia que
+      registaste; hoje só conta quando o marcares). Dias com treino registado usam
+      as calorias de dia de treino; os outros, as de descanso.</p>
     </section>
 
     <div id="body-list" class="list"></div>
@@ -208,6 +216,39 @@
     <!-- ---------- LENTE: FORÇA ---------- -->
     <div data-lens-panel="forca" hidden>
       <section class="panel">
+        <h2>Força para o teu corpo</h2>
+        <div class="tiles" id="comp-tiles"></div>
+
+        <div class="whatif" id="potential-controls">
+          <p class="whatif-title">Simular outro corpo</p>
+          <label class="slider">
+            <span class="slider-top"><span>Peso</span><b id="sim-w-out"></b></span>
+            <input type="range" id="sim-w" min="55" max="120" step="0.5">
+          </label>
+          <label class="slider">
+            <span class="slider-top"><span>Gordura</span><b id="sim-f-out"></b></span>
+            <input type="range" id="sim-f" min="5" max="40" step="0.5">
+          </label>
+          <p class="sim-lean" id="sim-lean-out"></p>
+          <div class="chip-row">
+            <button type="button" class="btn-secondary" data-sim="cut">Peso objectivo, mesmo músculo</button>
+            <button type="button" class="btn-secondary" data-sim="muscle">+3 kg de músculo</button>
+            <button type="button" class="btn-secondary" data-sim="reset">Repor real</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table" id="potential-table">
+            <thead>
+              <tr><th>Movimento</th><th>Tu</th><th>Nível</th><th>Interm.</th><th>Avanç.</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="hint" id="potential-hint"></p>
+      </section>
+
+      <section class="panel">
         <h2>Todos os movimentos</h2>
         <div class="table-wrap">
           <table class="data-table" id="lifts-table">
@@ -217,8 +258,12 @@
             <tbody></tbody>
           </table>
         </div>
-        <p class="hint">Melhor 1RM estimado, carga da série mais pesada da última vez,
-        dias desde então, e tendência das três últimas sessões contra as três anteriores.</p>
+        <p class="hint">Melhor 1RM, carga da série mais pesada da última vez, dias desde
+        então, e tendência das três últimas sessões contra as três anteriores.
+        <b>RM</b> = máximo medido (um single marcado com o botão RM no registo).
+        <b>≈</b> = estimado pela conjugação das séries: séries retas (ex.: 5×5 à mesma
+        carga) contam com 3 repetições na reserva, o topo repetido com 2, o topo único de
+        uma subida ou onda com 1. Para teres o valor real, marca RM nos dias de teste.</p>
       </section>
 
       <section class="panel">
@@ -462,16 +507,35 @@
       </div>
       <p class="hint" id="hr-hint"></p>
 
+      <p class="sub-title">Plano alimentar <em class="muted">kcal por dia</em></p>
       <div class="row-2">
         <label class="field">
-          <span class="label">Plano alimentar <em>kcal/dia</em></span>
-          <input type="number" id="p-diet-kcal" inputmode="numeric" min="0" step="10" placeholder="—">
+          <span class="label">Perda · dia de treino</span>
+          <input type="number" id="p-diet-train" inputmode="numeric" min="0" step="10" placeholder="—">
         </label>
         <label class="field">
-          <span class="label">Peso objectivo <em>kg</em></span>
-          <input type="number" id="p-goal-weight" inputmode="decimal" min="0" step="0.1" placeholder="—">
+          <span class="label">Perda · sem treino</span>
+          <input type="number" id="p-diet-rest" inputmode="numeric" min="0" step="10" placeholder="—">
+        </label>
+        <label class="field">
+          <span class="label">Manutenção · treino</span>
+          <input type="number" id="p-maint-train" inputmode="numeric" min="0" step="10" placeholder="—">
+        </label>
+        <label class="field">
+          <span class="label">Manutenção · sem treino</span>
+          <input type="number" id="p-maint-rest" inputmode="numeric" min="0" step="10" placeholder="—">
         </label>
       </div>
+      <label class="checkline">
+        <input type="checkbox" id="p-calibrate">
+        <span>Acertar o gasto estimado pelo plano de manutenção (o nutricionista
+        conhece-te melhor do que uma fórmula)</span>
+      </label>
+      <p class="hint" id="diet-calc-hint"></p>
+      <label class="field">
+        <span class="label">Peso objectivo <em>kg</em></span>
+        <input type="number" id="p-goal-weight" inputmode="decimal" min="0" step="0.1" placeholder="—">
+      </label>
       <label class="field">
         <span class="label">Nos dias fora do plano como…</span>
         <select id="p-offplan">
@@ -771,6 +835,7 @@
 <script src="js/chart.js"></script>
 <script src="js/overview.js"></script>
 <script src="js/compare.js"></script>
+<script src="js/potential.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

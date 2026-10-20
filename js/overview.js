@@ -91,7 +91,7 @@ function renderWeekStrip(sessions) {
 
 async function renderOverview() {
   const [sessions, allSets, body] = await Promise.all([
-    DB.getSessions(), DB.getAllSets(), DB.getBodyMetrics()
+    DB.getSessions(), getAnnotatedSets(), DB.getBodyMetrics()
   ]);
 
   $('#greet').textContent = greeting();
@@ -118,7 +118,8 @@ function renderWeekHero(sessions) {
   for (let i = 0; i < 7; i++) {
     const d = addDaysISO(monday, i);
     if (d > todayISO()) break;
-    if (dietMap[d] !== undefined) { dietMarked++; if (dietMap[d]) dietDone++; }
+    const st = dietStatus(d);
+    if (st !== null) { dietMarked++; if (st) dietDone++; }
   }
 
   const n = week.length;
@@ -164,7 +165,7 @@ function e1rmByDate(sets, dateBySession) {
   sets.forEach((s) => {
     const date = dateBySession[s.sessionId];
     if (!date || !(s.weightKg > 0) || !(s.reps > 0) || s.warmup) return;
-    const v = epley(s.weightKg, s.reps);
+    const v = setE1rm(s);
     if (!byDate[date] || v > byDate[date]) byDate[date] = v;
   });
   return Object.keys(byDate).sort().map((d) => ({ date: d, v: byDate[d] }));
@@ -235,11 +236,8 @@ function renderInsights(sessions, allSets, body) {
 
   // Plano alimentar: últimas 2 semanas contra as 2 anteriores.
   const rate = (from, to) => {
-    let done = 0, marked = 0;
-    Object.keys(dietMap).forEach((d) => {
-      if (d > from && d <= to) { marked++; if (dietMap[d]) done++; }
-    });
-    return marked ? { pct: done / marked * 100, marked: marked } : null;
+    const c = dietCount(from, to);
+    return c.counted ? { pct: c.done / c.counted * 100, marked: c.counted } : null;
   };
   const r1 = rate(d14, today);
   const r0 = rate(addDaysISO(today, -28), d14);
@@ -366,10 +364,24 @@ let forecastState = null;   // valores dos controlos "e se…"
 let forecastCtx = null;     // dados de base, para redesenhar sem voltar à BD
 
 async function buildForecastContext(body, sessions) {
-  const [heightCm, birthYear, sex, dietKcal, offPlan, goal] = await Promise.all([
+  const [heightCm, birthYear, sex, legacyKcal, offPlan, goal,
+    planTrain, planRest, maintTrain, maintRest, calibrate] = await Promise.all([
     DB.getSetting('heightCm', 0), DB.getSetting('birthYear', 0), DB.getSetting('sex', ''),
-    DB.getSetting('dietKcal', null), DB.getSetting('offPlanKcal', 0), DB.getSetting('goalWeight', null)
+    DB.getSetting('dietKcal', null), DB.getSetting('offPlanKcal', 0), DB.getSetting('goalWeight', null),
+    DB.getSetting('dietKcalTrain', null), DB.getSetting('dietKcalRest', null),
+    DB.getSetting('maintKcalTrain', null), DB.getSetting('maintKcalRest', null),
+    DB.getSetting('calibrateMaint', true)
   ]);
+  // Calorias de dia de treino e de descanso de cada plano; sem valor
+  // gravado, as de omissão (DIET_DEFAULTS em app.js).
+  const lT = Number(planTrain) || DIET_DEFAULTS.dietKcalTrain;
+  const lR = Number(planRest) || DIET_DEFAULTS.dietKcalRest;
+  const mT = Number(maintTrain) || DIET_DEFAULTS.maintKcalTrain;
+  const mR = Number(maintRest) || DIET_DEFAULTS.maintKcalRest;
+  // O plano activo (perda ou manutenção) é o que se come nos dias cumpridos.
+  const maintMode = dietPlan.mode === 'maint';
+  const pT = maintMode ? mT : lT;
+  const pR = maintMode ? mR : lR;
 
   const weights = body.filter((b) => b.weightKg != null)
     .map((b) => ({ x: b.date, y: b.weightKg }))
@@ -426,10 +438,11 @@ async function buildForecastContext(body, sessions) {
 
   // Adesão real: dias cumpridos sobre dias marcados nas últimas 4 semanas;
   // com menos de 5 marcações usa o histórico todo.
-  const marked = Object.keys(dietMap);
-  const marked28 = marked.filter((d) => d > addDaysISO(today, -28));
-  const base = marked28.length >= 5 ? marked28 : marked;
-  const adherence = base.length ? base.filter((d) => dietMap[d]).length / base.length : null;
+  // Dias sem marca contam como falhados (desde o primeiro registo).
+  const c28 = dietCount(addDaysISO(today, -28), today);
+  const cAll = dietStart ? dietCount(addDaysISO(dietStart, -1), today) : { done: 0, counted: 0 };
+  const base = c28.counted >= 5 ? c28 : cAll;
+  const adherence = base.counted ? base.done / base.counted : null;
 
   // Tendência das pesagens (regressão linear), só com dados que a aguentem.
   let trendPerDay = null;
@@ -451,7 +464,15 @@ async function buildForecastContext(body, sessions) {
     heightCm: Number(heightCm),
     age: new Date().getFullYear() - Number(birthYear),
     sex: sex,
-    dietKcal: dietKcal != null ? Number(dietKcal) : null,
+    planMode: maintMode ? 'maint' : 'loss',
+    lossTrain: lT,
+    lossRest: lR,
+    planTrain: pT,
+    planRest: pR,
+    maintTrain: mT,
+    maintRest: mR,
+    calibrate: calibrate !== false,
+    dietKcal: pT,   // mantém-se para as verificações "tem plano?"
     offPlan: Number(offPlan) || 0,
     goal: goal != null ? Number(goal) : null,
     spw: recent28.length / 4,
@@ -480,16 +501,73 @@ function simulateWeight(ctx, p, spw, weeks, expMult, intensity) {
   const pts = [{ x: todayISO(), y: ctx.w0 }];
   let w = ctx.w0;
   const train = (spw * (ctx.kcalPerSession || 0) * (intensity || 1)) / 7;
+  // Ingestão média nos dias do plano: mistura de dias de treino e de
+  // descanso conforme os treinos por semana do cenário.
+  const intake = planAverage(ctx.planTrain, ctx.planRest, spw);
+  const calib = calibrationFactor(ctx);
   let deficitSum = 0;
   for (let day = 1; day <= weeks * 7; day++) {
-    const spend = (mifflinStJeor(w, ctx.heightCm, ctx.age, ctx.sex) * 1.2 + train) * (expMult || 1);
-    const balance = p * (ctx.dietKcal - spend) + (1 - p) * ctx.offPlan;
+    const spend = (mifflinStJeor(w, ctx.heightCm, ctx.age, ctx.sex) * 1.2 + train) * calib * (expMult || 1);
+    const balance = p * (intake - spend) + (1 - p) * ctx.offPlan;
     deficitSum += balance;
     w += balance / 7700;
     if (day % 7 === 0) pts.push({ x: addDaysISO(todayISO(), day), y: w });
   }
   pts.avgBalance = deficitSum / (weeks * 7);
   return pts;
+}
+
+function planAverage(train, rest, spw) {
+  if (train == null && rest == null) return null;
+  const d = Math.max(0, Math.min(7, spw));
+  return (d * (train || rest) + (7 - d) * (rest || train)) / 7;
+}
+
+/* Gasto estimado pela fórmula, ao peso e frequência actuais. */
+function modelSpend(ctx) {
+  if (!ctx.ok) return null;
+  return mifflinStJeor(ctx.w0, ctx.heightCm, ctx.age, ctx.sex) * 1.2 +
+    (ctx.spw * (ctx.kcalPerSession || 0)) / 7;
+}
+
+/* Se há um plano de manutenção, ele diz quanto gastas de facto: o factor
+ * acerta a fórmula a esse valor. Limitado a ±20% para um número mal
+ * escrito não desfigurar a previsão. */
+function calibrationFactor(ctx) {
+  if (!ctx.calibrate || ctx.maintTrain == null) return 1;
+  const model = modelSpend(ctx);
+  if (!model) return 1;
+  const maint = planAverage(ctx.maintTrain, ctx.maintRest, ctx.spw);
+  return Math.max(0.8, Math.min(1.2, maint / model));
+}
+
+/* Resumo dos números do plano, mostrado em Definições → Perfil. */
+async function renderDietCalcHint() {
+  const host = $('#diet-calc-hint');
+  if (!host) return;
+  const [body, sessions] = await Promise.all([DB.getBodyMetrics(), DB.getSessions()]);
+  const ctx = await buildForecastContext(body, sessions);
+  if (!ctx.ok || ctx.planTrain == null) {
+    host.textContent = 'Indica as calorias do plano para a previsão de peso.';
+    return;
+  }
+  const spw = ctx.spw;
+  const plan = planAverage(ctx.lossTrain, ctx.lossRest, spw);
+  const model = modelSpend(ctx);
+  const parts = ['Plano activo: ' + (ctx.planMode === 'maint' ? 'manutenção' : 'perda de peso') + '. Com ' + dec(spw) + ' treinos por semana, o plano de perda dá em média ' +
+    Math.round(plan) + ' kcal/dia.'];
+  if (ctx.maintTrain != null) {
+    const maint = planAverage(ctx.maintTrain, ctx.maintRest, spw);
+    const diff = (maint - model) / model * 100;
+    parts.push('A manutenção do plano (' + Math.round(maint) + ' kcal) e a estimativa da fórmula (' +
+      Math.round(model) + ' kcal) diferem ' + signed(diff, 0) + '%' +
+      (Math.abs(diff) <= 10 ? ' — batem certo.' : ' — vale a pena confirmar as quantidades.'));
+    parts.push('Défice do plano de perda: cerca de ' + Math.round(maint - plan) + ' kcal/dia (≈' +
+      dec((maint - plan) * 7 / 7700, 2) + ' kg por semana se cumprido todos os dias).');
+  } else {
+    parts.push('Gasto estimado pela fórmula: ' + Math.round(model) + ' kcal/dia.');
+  }
+  host.textContent = parts.join(' ');
 }
 
 /* Primeira semana em que a série atinge o objectivo (na direcção certa). */
@@ -623,7 +701,9 @@ function drawForecast() {
     ['Em ' + weeks + ' semanas', dec(end), 'kg (' + signed(end - ctx.w0) + ')'],
     ['Ritmo', signed(perWeek, 2), 'kg por semana'],
     ['Balanço médio', signed(Math.round(scen.avgBalance), 0), 'kcal por dia'],
-    ['Objectivo', ctx.goal == null ? '—' : reach ? prettyDate(reach).replace(/ \d{4}$/, '') : 'não atinge',
+    ['Objectivo', ctx.goal == null ? '—' : reach ? (reach.slice(0, 4) === todayISO().slice(0, 4)
+        ? prettyDate(reach).replace(/ \d{4}$/, '')
+        : prettyDate(reach).replace(/ (\d{2})(\d{2})$/, ' $2')) : 'não atinge',
       ctx.goal == null ? 'define em Definições' : dec(ctx.goal) + ' kg' + (reach ? '' : ' em 2 anos')]
   ];
   $('#forecast-tiles').innerHTML = tiles.map(([l, v, u]) =>
@@ -643,7 +723,12 @@ function drawForecast() {
     'Valores reais: cumpres o plano em ' + Math.round(ctx.adherence * 100) + '% dos dias marcados e fazes ' +
     dec(ctx.spw) + ' treinos por semana (≈' + kps + ' kcal líquidas cada, já sem o que gastarias em repouso). ' +
     intTxt +
-    'Gasto = basal × 1,2 + treino; nos dias do plano comes ' + ctx.dietKcal + ' kcal, nos outros ' +
+    'Gasto = basal × 1,2 + treino' +
+    (calibrationFactor(ctx) !== 1 ? ', acertado ' + signed((calibrationFactor(ctx) - 1) * 100, 0) +
+      '% pelo teu plano de manutenção' : '') +
+    '; nos dias do plano comes ' + ctx.planTrain + ' kcal nos dias de treino e ' + ctx.planRest +
+    ' nos outros (média ' + Math.round(planAverage(ctx.planTrain, ctx.planRest, st.spw)) + ' com ' +
+    dec(st.spw) + ' treinos/semana); nos dias fora do plano, ' +
     (ctx.offPlan ? '+' + ctx.offPlan + ' kcal acima' : 'o mesmo que gastas') + '. ' +
     'É uma estimativa: a água e o sal mexem o peso 1–2 kg de um dia para o outro, e as fórmulas ' +
     'erram cerca de 10% (a faixa sombreada). Não substitui um nutricionista.';

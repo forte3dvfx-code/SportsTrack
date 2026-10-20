@@ -2057,3 +2057,123 @@ body {
 .pat-cells em { font-style: normal; font-size: 11px; font-weight: 600; color: var(--ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pat-cells em.trend-up { color: var(--ok); }
 .pat-cells em.trend-down { color: var(--oxide); }
+
+/* ============================================================
+   v20 — plano activo, dias de treino no calendário
+   ============================================================ */
+
+.diet-plan-note {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-dim);
+}
+
+.diet-plan-note b { color: var(--ink); }
+.diet-plan-note small { color: var(--ink-faint); font-size: 11px; }
+
+#diet-mode { margin-bottom: 10px; }
+
+/* Dia de treino: um ponto no canto, para se ver logo que calorias contam. */
+.diet-cell { position: relative; }
+
+.diet-cell.train::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--load-2);
+}
+
+.diet-cell.yes.train::after { background: var(--on-accent); }
+
+.diet-swatch.train { position: relative; }
+
+.diet-swatch.train::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--load-2);
+}
+
+/* ============================================================
+   v21 — força para o teu corpo e simulação de composição
+   ============================================================ */
+
+.tile-value.small-value { font-size: 18px; line-height: 1.35; }
+
+.sim-lean { margin: -4px 0 0; font-size: 12px; color: var(--ink-dim); }
+
+.chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip-row button { font-size: 12px; padding: 8px 12px; }
+
+#potential-table { margin-top: 14px; }
+#potential-table td { white-space: nowrap; }
+#potential-table td:nth-child(2) { color: var(--ink); font-weight: 400; }
+#potential-table td:nth-child(2) b { color: var(--load); }
+#potential-table .arrow { color: var(--ink-faint); }
+#potential-table tr.dim-row td { color: var(--ink-faint); }
+
+.lvl {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.lvl-0 { background: rgba(160, 190, 255, 0.10); color: var(--ink-dim); }
+.lvl-1 { background: rgba(92, 168, 255, 0.14); color: #8EC3FF; }
+.lvl-2 { background: rgba(92, 168, 255, 0.22); color: var(--load); }
+.lvl-3 { background: rgba(91, 227, 168, 0.18); color: var(--ok); }
+.lvl-4 { background: rgba(255, 193, 90, 0.18); color: var(--amber); }
+
+/* ============================================================
+   v22 — RM medido vs 1RM estimado
+   ============================================================ */
+
+.set-row { grid-template-columns: 22px 1fr 1fr auto auto auto; }
+
+.max-toggle {
+  background: var(--ground);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-faint);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 7px 8px;
+}
+
+.max-toggle[aria-pressed="true"] {
+  background: var(--amber);
+  border-color: var(--amber);
+  color: var(--on-accent);
+}
+
+.max-toggle:disabled { opacity: 0.3; }
+.set-row.is-max input[type="number"] { border-color: var(--amber); }
+
+.rm-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 193, 90, 0.18);
+  color: var(--amber);
+  font-family: var(--sans);
+  font-size: 10px;
+  font-weight: 800;
+  vertical-align: 1px;
+}
+
+@media (max-width: 380px) {
+  .set-row { grid-template-columns: 18px 1fr 1fr auto auto auto; gap: 5px; }
+}

@@ -310,7 +310,7 @@ async function renderPatternSection(allSets, dateBySession) {
       g.bestReps = { v: s.reps, name: name, unit: UNITS[exerciseUnit(s.exerciseId)] || 'reps' };
     }
     if (s.weightKg > 0) {
-      const v = epley(s.weightKg, s.reps);
+      const v = setE1rm(s);
       if (!g.best || v > g.best.v) g.best = { v: v, name: name };
       const t = s.weightKg * s.reps;
       if (date > addDaysISO(today, -28)) g.tonnage28 += t;

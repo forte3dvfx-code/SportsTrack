@@ -2,7 +2,7 @@
  * Toda a persistência passa pelo objecto DB definido em db.js.
  * Os gráficos passam pelo objecto Chart definido em chart.js. */
 
-const APP_VERSION = 'v18';
+const APP_VERSION = 'v22';
 
 /* A unidade de cada movimento é o que permite somar e comparar entre WODs.
  * Sem ela, "400" tanto são metros de corrida como repetições. */
@@ -150,6 +150,8 @@ async function renderSessionList() {
   wodNamesSeen = Array.from(names).sort();
 
   details.forEach((d) => list.appendChild(buildCard(d)));
+  trainingDates = new Set(sessions.map((s) => s.date));
+  if (dietMonth) renderDietGrid();
   renderWeekStrip(sessions);
 }
 
@@ -372,7 +374,8 @@ function groupSets(sets) {
     byExercise[s.exerciseId].sets.push({
       reps: s.reps,
       weightKg: s.weightKg,
-      warmup: !!s.warmup
+      warmup: !!s.warmup,
+      isMax: !!s.isMax
     });
   });
   return groups;
@@ -724,7 +727,10 @@ function buildSetRow(group, gi, set, si) {
   reps.placeholder = 'reps';
   reps.value = set.reps != null ? set.reps : '';
   reps.setAttribute('aria-label', 'Repetições da série ' + (si + 1));
-  reps.addEventListener('input', () => { set.reps = numOrNull(reps.value); });
+  reps.addEventListener('input', () => {
+    set.reps = numOrNull(reps.value);
+    syncMax();
+  });
 
   const kg = document.createElement('input');
   kg.type = 'number';
@@ -746,7 +752,28 @@ function buildSetRow(group, gi, set, si) {
     set.warmup = !set.warmup;
     warm.setAttribute('aria-pressed', String(set.warmup));
     row.classList.toggle('is-warmup', set.warmup);
+    syncMax();
   });
+
+  // RM: tentativa de máximo. Só existe num single que não é aquecimento;
+  // é o único caso em que a carga entra como 1RM medido, sem fórmula.
+  const max = document.createElement('button');
+  max.type = 'button';
+  max.className = 'max-toggle';
+  max.textContent = 'RM';
+  max.title = 'Tentativa de máximo (1 repetição). Sem isto, o 1RM é estimado pelas séries.';
+  function syncMax() {
+    const allowed = set.reps === 1 && !set.warmup;
+    if (!allowed) set.isMax = false;
+    max.disabled = !allowed;
+    max.setAttribute('aria-pressed', String(!!set.isMax));
+    row.classList.toggle('is-max', !!set.isMax);
+  }
+  max.addEventListener('click', () => {
+    set.isMax = !set.isMax;
+    syncMax();
+  });
+  syncMax();
 
   const del = document.createElement('button');
   del.type = 'button';
@@ -763,6 +790,7 @@ function buildSetRow(group, gi, set, si) {
   row.appendChild(reps);
   row.appendChild(kg);
   row.appendChild(warm);
+  row.appendChild(max);
   row.appendChild(del);
   return row;
 }
@@ -797,7 +825,9 @@ async function saveEditor() {
         order: order++,
         reps: s.reps != null ? s.reps : 0,
         weightKg: s.weightKg != null ? s.weightKg : 0,
-        warmup: !!s.warmup
+        warmup: !!s.warmup,
+        // Só um single pode ser RM; um aquecimento nunca é.
+        isMax: !!s.isMax && s.reps === 1 && !s.warmup
       });
     });
   });
@@ -867,10 +897,73 @@ let dietMap = {};       // 'YYYY-MM-DD' -> true/false
 const MONTH_NAMES_PT = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
   'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
+/* Calorias por omissão dos dois planos (perda e manutenção), em dias de
+ * treino e de descanso. Já incluem 3 peças de fruta por dia; na manutenção
+ * as 2 claras do pequeno-almoço e do lanche passam a 1 ovo inteiro. */
+const DIET_DEFAULTS = {
+  dietKcalTrain: 2200, dietKcalRest: 2020,
+  maintKcalTrain: 2750, maintKcalRest: 2570
+};
+
+let dietStart = null;            // primeiro dia marcado: antes dele nada conta
+let trainingDates = new Set();   // dias com sessão registada
+let dietPlan = { mode: 'loss', lossTrain: 2200, lossRest: 2020, maintTrain: 2750, maintRest: 2570 };
+
 async function loadDiet() {
   const rows = await DB.getDietDays();
   dietMap = {};
   rows.forEach((r) => { dietMap[r.date] = !!r.ok; });
+  const keys = Object.keys(dietMap).sort();
+  dietStart = keys.length ? keys[0] : null;
+  await loadDietPlan();
+}
+
+async function loadDietPlan() {
+  const get = (k) => DB.getSetting(k, DIET_DEFAULTS[k]).then((v) => Number(v) || DIET_DEFAULTS[k]);
+  dietPlan = {
+    mode: await DB.getSetting('dietMode', 'loss'),
+    lossTrain: await get('dietKcalTrain'),
+    lossRest: await get('dietKcalRest'),
+    maintTrain: await get('maintKcalTrain'),
+    maintRest: await get('maintKcalRest')
+  };
+}
+
+/* Estado de um dia do plano:
+ *   true  — marcado como cumprido
+ *   false — não marcado: conta como falhado
+ *   null  — não conta (antes do primeiro registo, hoje ainda a decorrer, ou futuro)
+ * Só se marca o que se cumpriu; um dia sem marca é um dia em que o plano falhou. */
+function dietStatus(date) {
+  if (dietMap[date] === true) return true;
+  const today = todayISO();
+  if (!dietStart || date < dietStart || date >= today) return null;
+  return false;
+}
+
+/* Contagem entre duas datas (from exclusivo, to inclusivo). */
+function dietCount(fromISO, toISO) {
+  let done = 0, counted = 0;
+  const d = new Date(fromISO + 'T00:00:00');
+  d.setDate(d.getDate() + 1);
+  const end = new Date(toISO + 'T00:00:00');
+  while (d <= end) {
+    const st = dietStatus(isoOf(d));
+    if (st !== null) { counted++; if (st) done++; }
+    d.setDate(d.getDate() + 1);
+  }
+  return { done: done, counted: counted };
+}
+
+/* Dia de treino se houver sessão registada nesse dia; senão, descanso. */
+function dayTarget(date) {
+  const train = trainingDates.has(date);
+  const maint = dietPlan.mode === 'maint';
+  return {
+    train: train,
+    kcal: maint ? (train ? dietPlan.maintTrain : dietPlan.maintRest)
+                : (train ? dietPlan.lossTrain : dietPlan.lossRest)
+  };
 }
 
 async function renderDietGrid() {
@@ -881,6 +974,16 @@ async function renderDietGrid() {
 
   const { year, month } = dietMonth;
   $('#diet-month').textContent = MONTH_NAMES_PT[month] + ' ' + year;
+
+  const maint = dietPlan.mode === 'maint';
+  document.querySelectorAll('#diet-mode .seg').forEach((b) => {
+    b.classList.toggle('is-active', b.dataset.mode === dietPlan.mode);
+  });
+  $('#diet-plan-note').innerHTML = maint
+    ? '<b>Manutenção</b> · ' + dietPlan.maintTrain + ' kcal a treinar · ' + dietPlan.maintRest +
+      ' kcal a descansar<br><small>Pequeno-almoço e lanche com 3 ovos inteiros (sem claras), 3 peças de fruta por dia.</small>'
+    : '<b>Perda de peso</b> · ' + dietPlan.lossTrain + ' kcal a treinar · ' + dietPlan.lossRest +
+      ' kcal a descansar<br><small>Pequeno-almoço e lanche com 2 ovos + 2 claras, 3 peças de fruta por dia.</small>';
 
   // Não deixa navegar para o futuro: marcar amanhã não faz sentido.
   const now = new Date();
@@ -914,9 +1017,11 @@ async function renderDietGrid() {
     cell.className = 'diet-cell';
     cell.textContent = day;
 
-    const state = dietMap[date];
+    const state = dietStatus(date);
+    const target = dayTarget(date);
     if (state === true) cell.classList.add('yes');
     else if (state === false) cell.classList.add('no');
+    if (target.train) cell.classList.add('train');
     if (date === todayStr) cell.classList.add('today');
 
     if (date > todayStr) {
@@ -925,28 +1030,28 @@ async function renderDietGrid() {
       cell.addEventListener('click', () => toggleDietDay(date));
     }
 
+    cell.title = (target.train ? 'Treino' : 'Descanso') + ' · ' + target.kcal + ' kcal';
     cell.setAttribute('aria-label', date + ': ' +
-      (state === true ? 'cumpri' : state === false ? 'não cumpri' : 'por marcar'));
+      (state === true ? 'cumpri' : state === false ? 'não cumpri' : 'sem contar') +
+      ', ' + (target.train ? 'dia de treino' : 'dia de descanso') + ', ' + target.kcal + ' kcal');
     grid.appendChild(cell);
   }
 
   renderDietTiles();
 }
 
-/* Três estados em ciclo. "Por marcar" é preciso: um dia que te esqueceste
- * de registar não é o mesmo que um dia em que falhaste o plano. */
+/* Dois estados: cumpri ou não. Só se marca o que se cumpriu; tocar outra
+ * vez desmarca, e o dia volta a contar como falhado. */
 async function toggleDietDay(date) {
-  const current = dietMap[date];
-  if (current === undefined) {
-    await DB.setDietDay(date, true);
-    dietMap[date] = true;
-  } else if (current === true) {
-    await DB.setDietDay(date, false);
-    dietMap[date] = false;
-  } else {
+  if (dietMap[date] === true) {
     await DB.deleteDietDay(date);
     delete dietMap[date];
+  } else {
+    await DB.setDietDay(date, true);
+    dietMap[date] = true;
   }
+  const keys = Object.keys(dietMap).sort();
+  dietStart = keys.length ? keys[0] : null;
   renderDietGrid();
 }
 
@@ -955,35 +1060,39 @@ function renderDietTiles() {
   const prefix = year + '-' + String(month + 1).padStart(2, '0');
   const todayStr = todayISO();
 
-  const marked = Object.keys(dietMap).filter((d) => d.indexOf(prefix) === 0);
-  const done = marked.filter((d) => dietMap[d] === true);
-
+  // Dias do mês que contam: do primeiro registo até ontem (hoje ainda decorre;
+  // conta só se já estiver marcado).
   const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const elapsed = (prefix === todayStr.slice(0, 7))
-    ? Number(todayStr.slice(8, 10))
-    : daysInMonth;
-  const unmarked = Math.max(0, elapsed - marked.length);
+  let done = 0, counted = 0, failed = 0;
+  for (let day = 1; day <= daysInMonth; day++) {
+    const date = prefix + '-' + String(day).padStart(2, '0');
+    const st = dietStatus(date);
+    if (st === null) continue;
+    counted++;
+    if (st) done++; else failed++;
+  }
 
-  // Sequência de dias cumpridos a contar de hoje para trás. Um dia por
-  // marcar interrompe: não se presume o que não se registou.
+  // Sequência de dias cumpridos a contar para trás. Hoje sem marca não
+  // interrompe (o dia ainda não acabou); qualquer outro dia sem marca sim.
   let streak = 0;
   const cursor = new Date();
   for (let i = 0; i < 400; i++) {
     const key = isoOf(cursor);
     if (dietMap[key] === true) streak++;
-    else if (i > 0 || dietMap[key] === false) break;
+    else if (i > 0) break;
     cursor.setDate(cursor.getDate() - 1);
   }
 
-  const pct = marked.length ? Math.round((done.length / marked.length) * 100) : 0;
+  const pct = counted ? Math.round((done / counted) * 100) : 0;
+  const today = dayTarget(todayStr);
 
   const host = $('#diet-tiles');
   host.innerHTML = '';
   [
-    ['Cumpridos', done.length + '/' + marked.length, 'dias marcados'],
-    ['Taxa', pct + '%', 'dos marcados'],
+    ['Cumpridos', done + '/' + counted, 'dias neste mês'],
+    ['Taxa', pct + '%', failed + (failed === 1 ? ' dia falhado' : ' dias falhados')],
     ['Sequência', String(streak), streak === 1 ? 'dia' : 'dias'],
-    ['Por marcar', String(unmarked), 'neste mês']
+    ['Hoje', today.kcal.toLocaleString('pt-PT'), 'kcal · ' + (today.train ? 'treino' : 'descanso')]
   ].forEach(([label, value, unit]) => {
     const tile = document.createElement('div');
     tile.className = 'tile';
@@ -1005,21 +1114,28 @@ function renderDietAnalysis(body) {
   $('#diet-groups').innerHTML = '';
 
   const weights = body.filter((b) => b.weightKg != null);
-  const dates = Object.keys(dietMap);
 
-  if (!dates.length) {
+  if (!dietStart) {
     tbody.innerHTML = '<tr><td colspan="4" class="table-empty">Marca dias no separador Corpo.</td></tr>';
     $('#diet-hint').textContent = '';
     return;
   }
 
+  // Todos os dias desde o primeiro registo contam: sem marca é falhado.
   const byWeek = {};
-  dates.forEach((d) => {
-    const k = weekKey(d);
-    if (!byWeek[k]) byWeek[k] = { done: 0, marked: 0, weight: null };
-    byWeek[k].marked++;
-    if (dietMap[d]) byWeek[k].done++;
-  });
+  const cur = new Date(dietStart + 'T00:00:00');
+  const end = new Date(todayISO() + 'T00:00:00');
+  while (cur <= end) {
+    const d = isoOf(cur);
+    const st = dietStatus(d);
+    if (st !== null) {
+      const k = weekKey(d);
+      if (!byWeek[k]) byWeek[k] = { done: 0, marked: 0, weight: null };
+      byWeek[k].marked++;
+      if (st) byWeek[k].done++;
+    }
+    cur.setDate(cur.getDate() + 1);
+  }
 
   // Peso da semana: a última pesagem dessa semana.
   weights.slice().sort((a, b) => a.date.localeCompare(b.date)).forEach((w) => {
@@ -1231,6 +1347,80 @@ function epley(weightKg, reps) {
   return weightKg * (1 + reps / 30);
 }
 
+/* 1RM a partir da conjugação de séries, e não de cada série isolada.
+ *
+ * Epley assume que a série foi até à falha. Quase nenhuma é: 5×5 a 120 kg
+ * deixa 2–3 repetições na reserva em cada série, e um single a meio de uma
+ * onda não é um máximo. Por isso, por movimento e por sessão:
+ *   · RM marcado (1 repetição, botão "RM")  → é o 1RM medido, sem fórmula.
+ *   · % do PR indicada                       → 1RM = carga ÷ %.
+ *   · séries retas (todas à mesma carga)     → 3 reps na reserva (2 se < 3 séries).
+ *   · carga de topo repetida em várias séries → 2 reps na reserva.
+ *   · topo único de uma subida ou onda        → 1 rep na reserva (perto, mas não testado).
+ *   · séries abaixo do topo                   → 3 reps na reserva.
+ * O 1RM estimado = Epley com (repetições feitas + reserva). */
+const RM_KIND = { rm: 'RM medido', pct: 'pela % do PR', est: 'estimado' };
+
+function annotateSets(sets) {
+  const blocks = {};
+  sets.forEach((s) => {
+    const k = s.sessionId + '|' + s.exerciseId;
+    (blocks[k] = blocks[k] || []).push(s);
+  });
+  Object.keys(blocks).forEach((k) => {
+    const work = blocks[k].filter((s) => !s.warmup && s.reps > 0 && s.weightKg > 0);
+    if (!work.length) return;
+    const top = Math.max.apply(null, work.map((s) => s.weightKg));
+    const straight = new Set(work.map((s) => s.weightKg)).size === 1;
+    work.forEach((s) => {
+      const sameLoad = work.filter((x) => x.weightKg === s.weightKg).length;
+      let rir = 0;
+      let kind = 'est';
+      if (s.isMax && s.reps === 1) {
+        kind = 'rm';
+      } else if (s.pctPr > 0 && s.weightKg === top) {
+        kind = 'pct';
+      } else if (straight) {
+        rir = work.length >= 3 ? 3 : 2;
+      } else if (s.weightKg < top) {
+        rir = 3;
+      } else {
+        rir = sameLoad >= 2 ? 2 : 1;
+      }
+      s._rir = rir;
+      s._kind = kind;
+      s._e1rm = kind === 'rm' ? s.weightKg
+        : kind === 'pct' ? s.weightKg / (s.pctPr / 100)
+        : repsToMax(s.weightKg, s.reps + rir);
+    });
+    // Numa subida ou onda, as séries abaixo do topo não podem prometer mais
+    // do que o próprio topo: se depois fizeste 1×90, o 2×85 não tinha 3 reps
+    // na reserva. O topo manda.
+    if (!straight) {
+      const topEst = Math.max.apply(null, work.filter((s) => s.weightKg === top).map((s) => s._e1rm));
+      work.forEach((s) => {
+        if (s.weightKg < top && s._kind === 'est') s._e1rm = Math.min(s._e1rm, topEst);
+      });
+    }
+  });
+  return sets;
+}
+
+/* Epley com as repetições até à falha; acima de 15 a fórmula deixa de valer. */
+function repsToMax(weightKg, repsToFailure) {
+  if (repsToFailure <= 1) return weightKg;
+  return weightKg * (1 + Math.min(repsToFailure, 15) / 30);
+}
+
+/* 1RM de uma série já anotada; sem anotação, cai para Epley simples. */
+function setE1rm(s) {
+  return s._e1rm != null ? s._e1rm : epley(s.weightKg, s.reps);
+}
+
+function getAnnotatedSets() {
+  return DB.getAllSets().then(annotateSets);
+}
+
 let weeklyTarget = 5;        // alvo de sessões por semana, editável em Definições
 let currentLens = 'resumo';
 let currentPeriodDays = 0;   // 0 = todos os treinos registados
@@ -1263,7 +1453,7 @@ async function renderEvolution() {
 
   if (currentLens === 'forca') {
     const [sessions, allSets] = await Promise.all([
-      DB.getSessions(), DB.getAllSets()
+      DB.getSessions(), getAnnotatedSets()
     ]);
     const dateBySession = {};
     const intentBySession = {};
@@ -1274,6 +1464,7 @@ async function renderEvolution() {
     renderStrengthSection(allSets, dateBySession, intentBySession);
     renderVolumeSection(allSets, dateBySession);
     await renderPatternSection(allSets, dateBySession);
+    await renderPotentialSection(allSets, dateBySession);
     return;
   }
 
@@ -1725,7 +1916,7 @@ function summariseByDate(sets, dateBySession, intentBySession, useReps) {
   sets.forEach((s) => {
     const date = dateBySession[s.sessionId];
     if (!date) return;
-    const score = useReps ? s.reps : epley(s.weightKg, s.reps);
+    const score = useReps ? s.reps : setE1rm(s);
     if (!byDate[date] || score > byDate[date].score) {
       byDate[date] = {
         date: date,
@@ -1816,12 +2007,12 @@ function renderLoadedProgress(loaded, ignoredCount, dateBySession, intentBySessi
   $('#strength-hint').textContent = hint;
 
   const heaviest = loaded.slice().sort((a, b) => b.weightKg - a.weightKg)[0];
-  const bestEpley = loaded.slice().sort((a, b) => epley(b.weightKg, b.reps) - epley(a.weightKg, a.reps))[0];
+  const bestEpley = loaded.slice().sort((a, b) => setE1rm(b) - setE1rm(a))[0];
   const bestVolumeSet = loaded.slice().sort((a, b) => (b.reps * b.weightKg) - (a.reps * a.weightKg))[0];
 
   fillPrList([
     ['Série mais pesada', heaviest.weightKg + ' kg × ' + heaviest.reps, dateBySession[heaviest.sessionId]],
-    ['Melhor 1RM estimado', epley(bestEpley.weightKg, bestEpley.reps).toFixed(1) + ' kg', dateBySession[bestEpley.sessionId]],
+    ['Melhor 1RM ' + (bestEpley._kind === 'rm' ? 'medido (RM)' : 'estimado'), setE1rm(bestEpley).toFixed(1) + ' kg', dateBySession[bestEpley.sessionId]],
     ['Série de maior volume', (bestVolumeSet.reps * bestVolumeSet.weightKg).toFixed(0) + ' kg', dateBySession[bestVolumeSet.sessionId]]
   ]);
 }
@@ -1956,7 +2147,7 @@ function renderLiftsTable(working, dateBySession) {
     source.forEach((s) => {
       const d = dateBySession[s.sessionId];
       if (!d) return;
-      const score = useReps ? s.reps : epley(s.weightKg, s.reps);
+      const score = useReps ? s.reps : setE1rm(s);
       if (!byDate[d] || score > byDate[d].score) byDate[d] = { score: score, set: s };
     });
 
@@ -1964,6 +2155,8 @@ function renderLiftsTable(working, dateBySession) {
     if (!dates.length) return null;
 
     const best = Math.max.apply(null, dates.map((d) => byDate[d].score));
+    const bestSet = dates.map((d) => byDate[d]).reduce((a, b) => (b.score > a.score ? b : a)).set;
+    const measured = !useReps && bestSet._kind === 'rm';
     const lastDate = dates[dates.length - 1];
     const lastSet = byDate[lastDate].set;
     const days = Math.floor((Date.now() - new Date(lastDate + 'T00:00:00').getTime()) / 86400000);
@@ -1987,7 +2180,8 @@ function renderLiftsTable(working, dateBySession) {
     const unit = UNITS[exerciseUnit(id)] || 'reps';
     return {
       name: exerciseName(id),
-      best: useReps ? Math.round(best) + ' ' + unit : best.toFixed(1),
+      best: useReps ? Math.round(best) + ' ' + unit : (measured ? '' : '≈') + best.toFixed(1),
+      measured: measured,
       last: useReps ? lastSet.reps + ' ' + unit : lastSet.weightKg + ' kg',
       days: days,
       trend: trend
@@ -2003,7 +2197,7 @@ function renderLiftsTable(working, dateBySession) {
     const tr = document.createElement('tr');
     tr.innerHTML =
       '<td' + stale + '>' + escapeHtml(r.name) + '</td>' +
-      '<td>' + escapeHtml(r.best) + '</td>' +
+      '<td>' + escapeHtml(r.best) + (r.measured ? ' <span class="rm-badge">RM</span>' : '') + '</td>' +
       '<td>' + escapeHtml(r.last) + '</td>' +
       '<td>' + (r.days === 0 ? 'hoje' : r.days + 'd') + '</td>' +
       '<td class="trend-' + mark.cls + '">' + mark.text + '</td>';
@@ -2558,7 +2752,7 @@ function weekKey(dateISO) {
 
 async function renderSettings() {
   const [sessions, sets, wods, body] = await Promise.all([
-    DB.getSessions(), DB.getAllSets(), DB.getAllWods(), DB.getBodyMetrics()
+    DB.getSessions(), getAnnotatedSets(), DB.getAllWods(), DB.getBodyMetrics()
   ]);
 
   $('#app-version').textContent = 'Versão ' + APP_VERSION;
@@ -2580,11 +2774,18 @@ async function renderSettings() {
   $('#p-maxhr').value = await DB.getSetting('maxHr', '') || '';
   $('#p-resthr').value = await DB.getSetting('restingHr', '') || '';
   $('#p-weekly-target').value = String(weeklyTarget);
-  const dietKcal = await DB.getSetting('dietKcal', null);
   const goalWeight = await DB.getSetting('goalWeight', null);
-  $('#p-diet-kcal').value = dietKcal != null ? dietKcal : '';
+  // Sem valor gravado, mostram-se as calorias por omissão dos dois planos.
+  const kcalFields = [['#p-diet-train', 'dietKcalTrain'], ['#p-diet-rest', 'dietKcalRest'],
+    ['#p-maint-train', 'maintKcalTrain'], ['#p-maint-rest', 'maintKcalRest']];
+  for (const [sel, key] of kcalFields) {
+    const v = await DB.getSetting(key, DIET_DEFAULTS[key]);
+    $(sel).value = v != null ? v : '';
+  }
+  $('#p-calibrate').checked = !!(await DB.getSetting('calibrateMaint', true));
   $('#p-goal-weight').value = goalWeight != null ? goalWeight : '';
   $('#p-offplan').value = String(await DB.getSetting('offPlanKcal', 0));
+  await renderDietCalcHint();
 
   await loadHrProfile();
   $('#hr-hint').textContent = hrProfile.maxHr
@@ -2795,7 +2996,7 @@ function toCSV(headers, rows) {
 
 async function exportCSV(kind) {
   const [sessions, sets, wods, body] = await Promise.all([
-    DB.getSessions(), DB.getAllSets(), DB.getAllWods(), DB.getBodyMetrics()
+    DB.getSessions(), getAnnotatedSets(), DB.getAllWods(), DB.getBodyMetrics()
   ]);
   const dateBySession = {};
   sessions.forEach((s) => { dateBySession[s.id] = s.date; });
@@ -2821,7 +3022,7 @@ async function exportCSV(kind) {
         r.s.pctPr != null ? r.s.pctPr : '',
         r.s.warmup ? 'sim' : 'nao',
         (r.s.reps * r.s.weightKg).toFixed(1),
-        r.s.warmup ? '' : epley(r.s.weightKg, r.s.reps).toFixed(1)
+        r.s.warmup ? '' : setE1rm(r.s).toFixed(1)
       ])
     );
   } else if (kind === 'wods') {
@@ -2848,7 +3049,7 @@ async function exportCSV(kind) {
        'braco_dto_cm', 'coxa_dta_cm', 'pescoco_cm', 'plano_alimentar', 'notas'],
       body.slice().sort((a, b) => a.date.localeCompare(b.date)).map((b) => {
         const m = b.measures || {};
-        const diet = dietMap[b.date];
+        const diet = dietStatus(b.date);
         return [b.date, b.weightKg, b.bodyFatPct, m.waist, m.hip, m.chest,
           m.armR, m.thighR, m.neck,
           diet === true ? 'cumpri' : diet === false ? 'nao cumpri' : '', b.notes];
@@ -3019,12 +3220,46 @@ function bindEvents() {
     await DB.setSetting('weeklyTarget', weeklyTarget);
     toast('Alvo: ' + weeklyTarget + ' sessões por semana');
   });
-  $('#p-diet-kcal').addEventListener('change', (ev) =>
-    DB.setSetting('dietKcal', numOrNull(ev.target.value)));
+  [['#p-diet-train', 'dietKcalTrain'], ['#p-diet-rest', 'dietKcalRest'],
+   ['#p-maint-train', 'maintKcalTrain'], ['#p-maint-rest', 'maintKcalRest']].forEach(([sel, key]) => {
+    $(sel).addEventListener('change', async (ev) => {
+      await DB.setSetting(key, numOrNull(ev.target.value));
+      await loadDietPlan();
+      renderDietGrid();
+      await renderDietCalcHint();
+    });
+  });
+  $('#p-calibrate').addEventListener('change', async (ev) => {
+    await DB.setSetting('calibrateMaint', ev.target.checked);
+    await renderDietCalcHint();
+  });
   $('#p-goal-weight').addEventListener('change', (ev) =>
     DB.setSetting('goalWeight', numOrNull(ev.target.value)));
   $('#p-offplan').addEventListener('change', (ev) =>
     DB.setSetting('offPlanKcal', Number(ev.target.value)));
+
+  // Simulação de composição corporal (lente Força): só redesenha.
+  $('#sim-w').addEventListener('input', (ev) => {
+    potentialSim.weight = Number(ev.target.value);
+    drawPotential();
+  });
+  $('#sim-f').addEventListener('input', (ev) => {
+    potentialSim.fat = Number(ev.target.value);
+    drawPotential();
+  });
+  document.querySelectorAll('[data-sim]').forEach((b) => {
+    b.addEventListener('click', () => simPreset(b.dataset.sim));
+  });
+
+  // Plano activo: perda ou manutenção. Muda as calorias de cada dia e a previsão.
+  document.querySelectorAll('#diet-mode .seg').forEach((b) => {
+    b.addEventListener('click', async () => {
+      await DB.setSetting('dietMode', b.dataset.mode);
+      await loadDietPlan();
+      renderDietGrid();
+      toast(b.dataset.mode === 'maint' ? 'Plano: manutenção' : 'Plano: perda de peso');
+    });
+  });
 
   // Botão central da barra: o atalho mais usado da app.
   $('#btn-fab').addEventListener('click', () => openEditor(null));
