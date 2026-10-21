@@ -2177,3 +2177,72 @@ body {
 @media (max-width: 380px) {
   .set-row { grid-template-columns: 18px 1fr 1fr auto auto auto; gap: 5px; }
 }
+
+/* ============================================================
+   v24 — tabela dos RM e % do RM por série
+   ============================================================ */
+
+.rm-list { display: flex; flex-direction: column; }
+
+.rm-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.rm-row:last-child { border-bottom: none; }
+
+.rm-main {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 11px 0;
+  background: none;
+  border: none;
+  border-radius: 0;
+  color: inherit;
+  text-align: left;
+  font-weight: 400;
+}
+
+.rm-name { font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-name small, .rm-now small { display: block; font-size: 11px; font-weight: 500; color: var(--ink-faint); }
+.rm-kg { font-size: 20px; font-weight: 800; color: var(--amber); }
+.rm-kg small { font-size: 11px; color: var(--ink-dim); font-weight: 600; }
+.rm-now { text-align: right; font-size: 14px; font-weight: 700; color: var(--ink-dim); }
+.rm-row.is-above .rm-now { color: var(--ok); }
+.rm-row.is-above .rm-now small { color: var(--ok); }
+
+.rm-form { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.rm-form-row { display: grid; grid-template-columns: 90px 1fr auto; gap: 8px; }
+.rm-form-row input { padding: 10px; }
+
+/* % do RM em cada série do registo */
+.set-row { grid-template-columns: 22px 1fr 1fr 38px auto auto auto; }
+
+.set-pct {
+  font-size: 11px;
+  font-weight: 800;
+  text-align: center;
+  color: var(--ink-faint);
+}
+
+.set-pct.band-leve { color: #8B93A7; }
+.set-pct.band-moderado { color: #FFA552; }
+.set-pct.band-pesado { color: #FF6A7D; }
+.set-pct.band-teste { color: var(--amber); }
+
+.card-pct {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-dim);
+  margin-left: 2px;
+}
+
+@media (max-width: 380px) {
+  .set-row { grid-template-columns: 18px 1fr 1fr 32px auto auto auto; gap: 4px; }
+  .rm-form-row { grid-template-columns: 80px 1fr auto; }
+}

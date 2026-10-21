@@ -2,7 +2,7 @@
  * Toda a persistência passa pelo objecto DB definido em db.js.
  * Os gráficos passam pelo objecto Chart definido em chart.js. */
 
-const APP_VERSION = 'v23';
+const APP_VERSION = 'v26';
 
 /* A unidade de cada movimento é o que permite somar e comparar entre WODs.
  * Sem ela, "400" tanto são metros de corrida como repetições. */
@@ -69,6 +69,7 @@ async function init() {
   await DB.openDB();
   exercises = await DB.seedExercisesIfEmpty();
   indexExercises();
+  await loadPrs();
   refreshExercisePickers();
   weeklyTarget = Number(await DB.getSetting('weeklyTarget', 5));
   bindEvents();
@@ -199,8 +200,9 @@ function buildCard({ session, sets, wods }) {
     el.className = 'card-lifts';
     bestList.slice(0, 3).forEach((exId) => {
       const s = best[exId];
+      const p = pctOfRm(exId, s.weightKg);
       const detail = s.weightKg > 0
-        ? '<b>' + s.weightKg + '</b> × ' + s.reps
+        ? '<b>' + s.weightKg + '</b> × ' + s.reps + (p != null ? ' <span class="card-pct">' + Math.round(p) + '%</span>' : '')
         : '<b>' + s.reps + '</b> reps';
       const line = document.createElement('div');
       line.innerHTML = escapeHtml(exerciseName(exId)) + '  ' + detail;
@@ -492,13 +494,19 @@ function renderGroups() {
     pctInput.placeholder = 'auto';
     pctInput.value = group.pctPr != null ? group.pctPr : '';
     pctInput.setAttribute('aria-label', 'Percentagem do PR para ' + exerciseName(group.exerciseId));
+    // Com RM registado, a % de cada série calcula-se sozinha; o campo fica
+    // só para quando o plano do dia é dado noutra base.
+    const rmHere = rmFor(group.exerciseId);
+    const hintFor = () => group.pctPr != null || !rmHere
+      ? bandHintFor(group.pctPr)
+      : 'RM ' + rmHere + ' kg · % por série';
     pctInput.addEventListener('input', () => {
       group.pctPr = numOrNull(pctInput.value);
-      pctHint.textContent = bandHintFor(group.pctPr);
+      pctHint.textContent = hintFor();
     });
     const pctHint = document.createElement('span');
     pctHint.className = 'pct-hint';
-    pctHint.textContent = bandHintFor(group.pctPr);
+    pctHint.textContent = hintFor();
 
     pctRow.appendChild(pctLabel);
     pctRow.appendChild(pctInput);
@@ -740,7 +748,20 @@ function buildSetRow(group, gi, set, si) {
   kg.placeholder = 'kg';
   kg.value = set.weightKg != null ? set.weightKg : '';
   kg.setAttribute('aria-label', 'Carga da série ' + (si + 1));
-  kg.addEventListener('input', () => { set.weightKg = numOrNull(kg.value); });
+  // % do RM desta série, ao vivo, quando o movimento tem RM registado.
+  const pct = document.createElement('span');
+  pct.className = 'set-pct';
+  function syncPct() {
+    const p = pctOfRm(group.exerciseId, set.weightKg);
+    pct.textContent = p != null ? Math.round(p) + '%' : '';
+    pct.title = p != null ? Math.round(p) + '% do RM (' + rmFor(group.exerciseId) + ' kg)' : '';
+    pct.className = 'set-pct' + (p != null ? ' band-' + (bandFromPct(p) || 'none') : '');
+  }
+  kg.addEventListener('input', () => {
+    set.weightKg = numOrNull(kg.value);
+    syncPct();
+  });
+  syncPct();
 
   const warm = document.createElement('button');
   warm.type = 'button';
@@ -789,6 +810,7 @@ function buildSetRow(group, gi, set, si) {
   row.appendChild(index);
   row.appendChild(reps);
   row.appendChild(kg);
+  row.appendChild(pct);
   row.appendChild(warm);
   row.appendChild(max);
   row.appendChild(del);
@@ -874,10 +896,22 @@ async function saveEditor() {
   }
 
   await DB.saveSession(session, sets, wods);
+
+  // Um single marcado RM acima do registado passa a ser o novo RM.
+  let newRm = 0;
+  for (const s of sets) {
+    if (s.isMax && s.weightKg > (rmFor(s.exerciseId) || 0)) {
+      await DB.savePr({ exerciseId: s.exerciseId, kg: s.weightKg, date: session.date,
+        updatedAt: new Date().toISOString() });
+      prMap[s.exerciseId] = { exerciseId: s.exerciseId, kg: s.weightKg, date: session.date };
+      newRm++;
+    }
+  }
+
   await renderSessionList();
   editor = null;
   switchTab('treino');
-  toast('Sessão guardada');
+  toast(newRm ? 'Sessão guardada · ' + (newRm === 1 ? 'novo RM registado' : newRm + ' novos RM') : 'Sessão guardada');
 }
 
 async function removeSession() {
@@ -1236,9 +1270,9 @@ async function renderBodyList() {
     }
 
     const bits = [];
-    // Gordura pelo método da Marinha, a partir das medidas desta medição.
-    const navy = navyBodyFat(row.measures, heightCm, sex);
-    if (navy != null) bits.push('MG ' + navy.toFixed(1).replace('.', ',') + '% (Marinha)');
+    // Gordura pelas medidas desta medição (RFM: altura e cintura).
+    const bf = rfmBodyFat(row.measures, heightCm, sex);
+    if (bf != null) bits.push('MG ' + dec(bf) + '% (RFM)');
     if (row.bodyFatPct != null) bits.push('balança ' + row.bodyFatPct.toFixed(1).replace('.', ',') + '%');
     Object.keys(MEASURE_LABELS).forEach((k) => {
       const v = row.measures ? row.measures[k] : null;
@@ -1366,6 +1400,26 @@ function epley(weightKg, reps) {
  * O 1RM estimado = Epley com (repetições feitas + reserva). */
 const RM_KIND = { rm: 'RM medido', pct: 'pela % do PR', est: 'estimado' };
 
+/* ---------- Tabela dos RM ----------
+ * Um RM por movimento, escrito à mão (os teus máximos "de sempre") ou
+ * actualizado quando marcas um single como RM. Onde existe, é ele que manda:
+ * é o 1RM usado nas tabelas e a base da % de cada série. */
+let prMap = {};   // exerciseId -> { exerciseId, kg, date, updatedAt }
+
+async function loadPrs() {
+  prMap = {};
+  (await DB.getPrs()).forEach((p) => { prMap[p.exerciseId] = p; });
+}
+
+function rmFor(exerciseId) {
+  return prMap[exerciseId] ? prMap[exerciseId].kg : null;
+}
+
+function pctOfRm(exerciseId, kg) {
+  const rm = rmFor(exerciseId);
+  return rm && kg > 0 ? (kg / rm) * 100 : null;
+}
+
 function annotateSets(sets) {
   const blocks = {};
   sets.forEach((s) => {
@@ -1408,6 +1462,8 @@ function annotateSets(sets) {
       });
     }
   });
+  // % do RM de cada série, quando há RM registado para o movimento.
+  sets.forEach((s) => { s._pct = pctOfRm(s.exerciseId, s.weightKg); });
   return sets;
 }
 
@@ -1469,6 +1525,7 @@ async function renderEvolution() {
     renderStrengthSection(allSets, dateBySession, intentBySession);
     renderVolumeSection(allSets, dateBySession);
     await renderPatternSection(allSets, dateBySession);
+    renderRmTable(allSets, dateBySession);
     await renderPotentialSection(allSets, dateBySession);
     return;
   }
@@ -1940,7 +1997,12 @@ function summariseByDate(sets, dateBySession, intentBySession, useReps) {
   // sempre que batesses um recorde novo.
   let best = 0;
   entries.forEach((e) => {
-    if (e.pctPr == null && best > 0 && !useReps) {
+    // Com RM registado, a % é contra ele; sem RM, contra o melhor até à data.
+    const rm = useReps ? null : rmFor(e.set.exerciseId);
+    if (e.pctPr == null && rm) {
+      e.pctPr = (e.set.weightKg / rm) * 100;
+      e.pctAuto = true;
+    } else if (e.pctPr == null && best > 0 && !useReps) {
       e.pctPr = (e.set.weightKg / best) * 100;
       e.pctAuto = true;
     }
@@ -1993,10 +2055,13 @@ function renderLoadedProgress(loaded, ignoredCount, dateBySession, intentBySessi
     color: INTENTS[e.band] ? INTENTS[e.band].color : INTENTS[''].color
   }));
 
+  // Com RM registado, a referência nunca fica abaixo dele.
+  const rmReg = rmFor(loaded[0].exerciseId);
+  const reference = runningBest(entries).map((r) => ({ x: r.x, y: rmReg ? Math.max(r.y, rmReg) : r.y }));
   Chart.line($('#chart-strength'), points, {
     format: (v) => v.toFixed(1) + ' kg',
     pathColor: 'var(--ink-faint)',
-    reference: runningBest(entries)
+    reference: reference
   });
 
   renderIntentLegend(entries);
@@ -2015,11 +2080,13 @@ function renderLoadedProgress(loaded, ignoredCount, dateBySession, intentBySessi
   const bestEpley = loaded.slice().sort((a, b) => setE1rm(b) - setE1rm(a))[0];
   const bestVolumeSet = loaded.slice().sort((a, b) => (b.reps * b.weightKg) - (a.reps * a.weightKg))[0];
 
-  fillPrList([
+  const prRow = prMap[loaded[0].exerciseId];
+  fillPrList([].concat(prRow ? [['RM registado', prRow.kg + ' kg',
+      prRow.date ? prRow.date : 'de sempre']] : [], [
     ['Série mais pesada', heaviest.weightKg + ' kg × ' + heaviest.reps, dateBySession[heaviest.sessionId]],
     ['Melhor 1RM ' + (bestEpley._kind === 'rm' ? 'medido (RM)' : 'estimado'), setE1rm(bestEpley).toFixed(1) + ' kg', dateBySession[bestEpley.sessionId]],
     ['Série de maior volume', (bestVolumeSet.reps * bestVolumeSet.weightKg).toFixed(0) + ' kg', dateBySession[bestVolumeSet.sessionId]]
-  ]);
+  ]));
 }
 
 /* Movimentos de peso corporal: escala em repetições. */
@@ -2117,9 +2184,9 @@ function renderBandRows(entries, formatLoad) {
   if (host.children.length) {
     const note = document.createElement('p');
     note.className = 'hint';
-    note.textContent = 'A faixa vem da percentagem do PR que escreveste em cada ' +
-      'exercício; em branco, é calculada pela carga contra o teu melhor registo até ' +
-      'à data. Menos de 4 sessões numa faixa não dá tendência fiável.';
+    note.textContent = 'A faixa vem da percentagem que escreveste no exercício; em branco, ' +
+      'da carga contra o teu RM registado (tabela "Os meus RM") ou, sem RM, contra o ' +
+      'teu melhor registo até à data. Menos de 4 sessões numa faixa não dá tendência fiável.';
     host.appendChild(note);
   }
 }
@@ -2159,9 +2226,13 @@ function renderLiftsTable(working, dateBySession) {
     const dates = Object.keys(byDate).sort();
     if (!dates.length) return null;
 
-    const best = Math.max.apply(null, dates.map((d) => byDate[d].score));
+    let best = Math.max.apply(null, dates.map((d) => byDate[d].score));
     const bestSet = dates.map((d) => byDate[d]).reduce((a, b) => (b.score > a.score ? b : a)).set;
-    const measured = !useReps && bestSet._kind === 'rm';
+    let measured = !useReps && bestSet._kind === 'rm';
+    // O RM registado é medido: é sempre ele o 1RM. Uma estimativa acima dele
+    // só serve de aviso para testar (ver a tabela dos RM).
+    const rmReg = useReps ? null : rmFor(id);
+    if (rmReg) { best = rmReg; measured = true; }
     const lastDate = dates[dates.length - 1];
     const lastSet = byDate[lastDate].set;
     const days = Math.floor((Date.now() - new Date(lastDate + 'T00:00:00').getTime()) / 86400000);
@@ -2218,7 +2289,7 @@ function fillPrList(rows) {
     row.className = 'pr-row';
     row.innerHTML = '<span class="pr-label">' + label + '</span>' +
       '<span class="pr-value">' + escapeHtml(value) + '</span>' +
-      '<span class="pr-date">' + (date ? prettyDate(date) : '') + '</span>';
+      '<span class="pr-date">' + (date ? (/^\d{4}-/.test(date) ? prettyDate(date) : escapeHtml(date)) : '') + '</span>';
     prs.appendChild(row);
   });
 }
@@ -3242,6 +3313,8 @@ function bindEvents() {
     DB.setSetting('goalWeight', numOrNull(ev.target.value)));
   $('#p-offplan').addEventListener('change', (ev) =>
     DB.setSetting('offPlanKcal', Number(ev.target.value)));
+
+  bindRmEvents();
 
   // Simulação de composição corporal (lente Força): só redesenha.
   $('#sim-w').addEventListener('input', (ev) => {

@@ -1,10 +1,9 @@
 /* potential.js — composição corporal e força esperada para o teu corpo.
  *
  * 1. Massa magra = peso × (1 − % de gordura). A % vem só das medidas do
- *    corpo, pelo método da Marinha dos EUA (cintura, pescoço, anca nas
- *    mulheres, e altura). A % da balança fica registada mas não entra nas
- *    contas. A massa muscular esquelética anda pelos 52% da massa magra nos
- *    homens e 46% nas mulheres.
+ *    corpo, pela RFM (altura e cintura). A % da balança fica registada mas
+ *    não entra nas contas. A massa muscular esquelética anda pelos 52% da
+ *    massa magra nos homens e 46% nas mulheres.
  * 2. Padrões de força: múltiplos do peso corporal por nível, definidos para
  *    um atleta de referência (80 kg homem / 60 kg mulher, ~15% de gordura).
  * 3. A força cresce com a massa magra, mas não em linha recta: escala com a
@@ -28,6 +27,7 @@ const STANDARDS = {
   'Strict Press':    [0.35, 0.55, 0.8, 1.05, 1.35],
   'Push Press':      [0.45, 0.7, 1.0, 1.3, 1.6],
   'Push Jerk':       [0.5, 0.8, 1.1, 1.45, 1.75],
+  'Jerk':            [0.5, 0.8, 1.1, 1.45, 1.75],
   'Split Jerk':      [0.5, 0.8, 1.1, 1.45, 1.75],
   'Power Clean':     [0.5, 0.8, 1.1, 1.4, 1.7],
   'Hang Power Clean':[0.45, 0.75, 1.0, 1.3, 1.6],
@@ -50,26 +50,20 @@ const STANDARDS_REPS = {
 const STANDARD_F = { lower: 0.75, upper: 0.6 };
 const UPPER = /press|bench|jerk|row|snatch/i;
 
-/* % de gordura pelo método da Marinha dos EUA (Hodgdon & Beckett), em cm.
- * Só usa medidas do corpo: cintura e pescoço (e anca nas mulheres) e altura.
- *   homens:   495 / (1,0324 − 0,19077·log10(cintura − pescoço) + 0,15456·log10(altura)) − 450
- *   mulheres: 495 / (1,29579 − 0,35004·log10(cintura + anca − pescoço) + 0,22100·log10(altura)) − 450
- * Devolve null quando falta alguma medida. */
-function navyBodyFat(measures, heightCm, sex) {
-  if (!measures || !measures.waist || !measures.neck || !heightCm) return null;
-  const log = Math.log10;
-  if (sex === 'f') {
-    if (!measures.hip || measures.waist + measures.hip <= measures.neck) return null;
-    return 495 / (1.29579 - 0.35004 * log(measures.waist + measures.hip - measures.neck) + 0.221 * log(heightCm)) - 450;
-  }
-  if (measures.waist <= measures.neck) return null;
-  return 495 / (1.0324 - 0.19077 * log(measures.waist - measures.neck) + 0.15456 * log(heightCm)) - 450;
+/* % de gordura pela RFM — massa gorda relativa (Woolcott & Bergman, 2018),
+ * ajustada a medições por DXA. Só altura e cintura, na mesma unidade:
+ *   homens   64 − 20 × (altura ÷ cintura)
+ *   mulheres 76 − 20 × (altura ÷ cintura)
+ * Cada cm de cintura vale ≈0,45 pontos: mede sempre à altura do umbigo,
+ * relaxado, no fim da expiração. Devolve null sem cintura ou altura. */
+function rfmBodyFat(measures, heightCm, sex) {
+  if (!measures || !measures.waist || !heightCm) return null;
+  return (sex === 'f' ? 76 : 64) - 20 * (heightCm / measures.waist);
 }
 
-/* Medição mais recente com as medidas que a fórmula precisa. */
-function latestNavyEntry(body, sex) {
-  return body.find((b) => b.measures && b.measures.waist && b.measures.neck &&
-    (sex !== 'f' || b.measures.hip)) || null;
+/* Medição mais recente com a cintura registada. */
+function latestMeasureEntry(body) {
+  return body.find((b) => b.measures && b.measures.waist) || null;
 }
 
 let potentialCtx = null;   // perfil real, para a simulação partir dele
@@ -83,17 +77,17 @@ async function buildPotentialContext(allSets, dateBySession) {
   if (!withW.length) return { ok: false, reason: 'Regista uma pesagem no separador Corpo.' };
   const weight = withW[0].weightKg;
 
-  // A gordura vem só das medidas do corpo (método da Marinha). O valor da
-  // balança de bioimpedância fica registado mas não entra nas contas: varia
-  // muito com a hidratação.
+  // A gordura vem só da RFM (altura e cintura). O valor da balança de
+  // bioimpedância fica registado mas não entra nas contas: varia muito com a
+  // hidratação.
   if (!Number(heightCm)) return { ok: false, reason: 'Falta a altura em Definições → Perfil.' };
-  const entry = latestNavyEntry(body, sex);
-  const fat = entry ? navyBodyFat(entry.measures, Number(heightCm), sex) : null;
+  const entry = latestMeasureEntry(body);
+  const fat = entry ? rfmBodyFat(entry.measures, Number(heightCm), sex) : null;
   if (fat == null) {
-    return { ok: false, reason: 'Regista a cintura e o pescoço' + (sex === 'f' ? ' e a anca' : '') +
-      ' numa medição (separador Corpo) para calcular a gordura pelo método da Marinha.' };
+    return { ok: false, reason: 'Regista a cintura numa medição (separador Corpo) para calcular a gordura.' };
   }
-  const fatSource = 'método da Marinha, medidas de ' + prettyDate(entry.date);
+  const fatSource = 'RFM (altura ' + Number(heightCm) + ' ÷ cintura ' + dec(entry.measures.waist) +
+    '), medidas de ' + prettyDate(entry.date);
   const scale = body.find((b) => b.bodyFatPct != null);
 
   // Melhor 1RM estimado (ou repetições) por movimento.
@@ -107,6 +101,15 @@ async function buildPotentialContext(allSets, dateBySession) {
       if (!best[name] || v > best[name]) { best[name] = v; bestKind[name] = s._kind; }
     } else if (STANDARDS_REPS[name] && !(s.weightKg > 0)) {
       if (!best[name] || s.reps > best[name]) best[name] = s.reps;
+    }
+  });
+  // Os RM registados são medidos: substituem sempre as estimativas.
+  Object.keys(prMap).forEach((id) => {
+    const name = exerciseName(id);
+    const kg = prMap[id].kg;
+    if (STANDARDS[name]) {
+      best[name] = kg;
+      bestKind[name] = 'rm';
     }
   });
 

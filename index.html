@@ -216,6 +216,28 @@
     <!-- ---------- LENTE: FORÇA ---------- -->
     <div data-lens-panel="forca" hidden>
       <section class="panel">
+        <div class="panel-head">
+          <h2>Os meus RM</h2>
+          <small class="muted" id="rm-count"></small>
+        </div>
+        <div id="rm-list" class="rm-list"></div>
+        <div class="rm-form">
+          <select id="rm-ex" aria-label="Movimento do RM"></select>
+          <div class="rm-form-row">
+            <input type="number" id="rm-kg" inputmode="decimal" min="0" step="0.5" placeholder="kg" aria-label="Carga do RM">
+            <input type="date" id="rm-date" aria-label="Data do RM (opcional)">
+            <button type="button" class="btn-primary" id="rm-save">Guardar</button>
+          </div>
+        </div>
+        <p class="hint">O máximo de uma repetição de cada movimento. Sem data fica
+        "de sempre". Onde há RM, é ele o 1RM usado em toda a app, e cada série passa a
+        mostrar a sua % do RM, que define a intensidade (leve &lt; 65%, moderado 65–82%,
+        pesado 83–94%, teste ≥ 95%). À direita, o 1RM estimado pelos treinos dos últimos
+        90 dias: se passar o RM, está na hora de testar. Um single marcado RM no registo
+        acima do valor daqui actualiza-o sozinho.</p>
+      </section>
+
+      <section class="panel">
         <h2>Força para o teu corpo</h2>
         <div class="tiles" id="comp-tiles"></div>
 
@@ -836,6 +858,7 @@
 <script src="js/overview.js"></script>
 <script src="js/compare.js"></script>
 <script src="js/potential.js"></script>
+<script src="js/rm.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

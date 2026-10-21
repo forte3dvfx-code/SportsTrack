@@ -1,12 +1,13 @@
 /* db.js — camada de persistência (IndexedDB)
  * Todas as funções devolvem Promises. Sem dependências externas.
  *
+ * VERSÃO 4: acrescenta a store 'prs' (tabela dos RM, um por movimento).
  * VERSÃO 3: acrescenta a store 'diet' (marcação diária do plano alimentar).
  * VERSÃO 2: acrescentou a store 'settings'.
  * As migrações são aditivas — nada do que está gravado se perde. */
 
 const DB_NAME = 'treino-db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 let _db = null;
 
@@ -38,6 +39,7 @@ const SEED_EXERCISES = [
   ['Push Press', 'barbell', 'reps'],
   ['Push Jerk', 'barbell', 'reps'],
   ['Split Jerk', 'barbell', 'reps'],
+  ['Jerk', 'barbell', 'reps'],
   ['Strict Press', 'barbell', 'reps'],
   ['Bench Press', 'barbell', 'reps'],
   ['Thruster', 'barbell', 'reps'],
@@ -133,6 +135,10 @@ function openDB() {
       // Novo na versão 3. Data como chave: uma marcação por dia.
       if (!db.objectStoreNames.contains('diet')) {
         db.createObjectStore('diet', { keyPath: 'date' });
+      }
+      // Novo na versão 4. O movimento é a chave: um RM por movimento.
+      if (!db.objectStoreNames.contains('prs')) {
+        db.createObjectStore('prs', { keyPath: 'exerciseId' });
       }
     };
 
@@ -311,6 +317,21 @@ function deleteDietDay(date) {
   return tx('diet', 'readwrite', (t) => t.objectStore('diet').delete(date));
 }
 
+/* ---------- RM (máximos de 1 repetição) ----------
+ * { exerciseId, kg, date (ou null = "de sempre"), updatedAt } */
+
+function getPrs() {
+  return getAll('prs');
+}
+
+function savePr(record) {
+  return tx('prs', 'readwrite', (t) => t.objectStore('prs').put(record));
+}
+
+function deletePr(exerciseId) {
+  return tx('prs', 'readwrite', (t) => t.objectStore('prs').delete(exerciseId));
+}
+
 /* ---------- Definições ---------- */
 
 async function getSetting(key, fallback) {
@@ -326,9 +347,9 @@ function setSetting(key, value) {
 /* ---------- Exportar / importar ---------- */
 
 async function exportAll() {
-  const [sessions, sets, wods, exercisesRows, bodyMetrics, diet] = await Promise.all([
+  const [sessions, sets, wods, exercisesRows, bodyMetrics, diet, prs] = await Promise.all([
     getAll('sessions'), getAll('sets'), getAll('wods'),
-    getAll('exercises'), getAll('bodyMetrics'), getAll('diet')
+    getAll('exercises'), getAll('bodyMetrics'), getAll('diet'), getAll('prs')
   ]);
   return {
     app: 'treino',
@@ -340,7 +361,8 @@ async function exportAll() {
       wods: wods,
       exercises: exercisesRows,
       bodyMetrics: bodyMetrics,
-      diet: diet
+      diet: diet,
+      prs: prs
     }
   };
 }
@@ -352,7 +374,7 @@ async function exportAll() {
 async function importAll(payload) {
   if (!payload || !payload.data) throw new Error('Ficheiro sem o campo "data".');
   const d = payload.data;
-  const result = { sessions: 0, sets: 0, wods: 0, exercises: 0, bodyMetrics: 0, diet: 0 };
+  const result = { sessions: 0, sets: 0, wods: 0, exercises: 0, bodyMetrics: 0, diet: 0, prs: 0 };
 
   const local = await getExercises();
   const byName = {};
@@ -384,7 +406,11 @@ async function importAll(payload) {
     }
   });
 
-  await tx(['sessions', 'sets', 'wods', 'exercises', 'bodyMetrics', 'diet'], 'readwrite', (t) => {
+  const localPrs = await getPrs();
+  const prByEx = {};
+  localPrs.forEach((p) => { prByEx[p.exerciseId] = p; });
+
+  await tx(['sessions', 'sets', 'wods', 'exercises', 'bodyMetrics', 'diet', 'prs'], 'readwrite', (t) => {
     toInsert.forEach((e) => t.objectStore('exercises').put(e));
     unitUpdates.forEach((u) => {
       const found = local.find((x) => x.id === u.id);
@@ -435,6 +461,16 @@ async function importAll(payload) {
       t.objectStore('diet').put(x);
       result.diet++;
     });
+
+    // RM: reapontados como as séries; entre dois valores fica o mais alto.
+    (d.prs || []).forEach((p) => {
+      if (!p || !p.exerciseId || !(p.kg > 0)) return;
+      const copy = Object.assign({}, p, { exerciseId: idMap[p.exerciseId] || p.exerciseId });
+      const mine = prByEx[copy.exerciseId];
+      if (mine && mine.kg >= copy.kg) return;
+      t.objectStore('prs').put(copy);
+      result.prs++;
+    });
   });
 
   return result;
@@ -442,8 +478,8 @@ async function importAll(payload) {
 
 /* Apaga tudo menos as definições. Usado só pelo botão de reposição. */
 function clearAllData() {
-  return tx(['sessions', 'sets', 'wods', 'exercises', 'bodyMetrics', 'diet'], 'readwrite', (t) => {
-    ['sessions', 'sets', 'wods', 'exercises', 'bodyMetrics', 'diet']
+  return tx(['sessions', 'sets', 'wods', 'exercises', 'bodyMetrics', 'diet', 'prs'], 'readwrite', (t) => {
+    ['sessions', 'sets', 'wods', 'exercises', 'bodyMetrics', 'diet', 'prs']
       .forEach((name) => t.objectStore(name).clear());
   });
 }
@@ -472,6 +508,9 @@ const DB = {
   getDietDays: getDietDays,
   setDietDay: setDietDay,
   deleteDietDay: deleteDietDay,
+  getPrs: getPrs,
+  savePr: savePr,
+  deletePr: deletePr,
   getSetting: getSetting,
   setSetting: setSetting,
   exportAll: exportAll,

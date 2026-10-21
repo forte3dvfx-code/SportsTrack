@@ -311,11 +311,20 @@ async function renderPatternSection(allSets, dateBySession) {
     }
     if (s.weightKg > 0) {
       const v = setE1rm(s);
-      if (!g.best || v > g.best.v) g.best = { v: v, name: name };
+      // Movimentos com RM registado entram pelo RM, não pela estimativa.
+      if (!rmFor(s.exerciseId) && (!g.best || v > g.best.v)) g.best = { v: v, name: name };
       const t = s.weightKg * s.reps;
       if (date > addDaysISO(today, -28)) g.tonnage28 += t;
       else if (date > addDaysISO(today, -56)) g.tonnagePrev += t;
     }
+  });
+
+  // RM registados entram como melhor medido do padrão.
+  Object.keys(prMap).forEach((id) => {
+    const name = exerciseName(id);
+    const p = patternOf(name);
+    const g = byPattern[p] || (byPattern[p] = { best: null, bestReps: null, tonnage28: 0, tonnagePrev: 0, sessions: new Set() });
+    if (!g.best || prMap[id].kg >= g.best.v) g.best = { v: prMap[id].kg, name: name + ' (RM)' };
   });
 
   const order = PATTERNS.map((p) => p[0]).concat(['Outros']);
