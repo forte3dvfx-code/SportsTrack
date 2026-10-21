@@ -1,9 +1,10 @@
 /* potential.js — composição corporal e força esperada para o teu corpo.
  *
- * 1. Massa magra = peso × (1 − % de gordura). A % vem da última medição;
- *    sem ela, do método da Marinha dos EUA (cintura, pescoço, altura);
- *    sem medidas, de Deurenberg (IMC e idade). A massa muscular esquelética
- *    anda pelos 52% da massa magra nos homens e 46% nas mulheres.
+ * 1. Massa magra = peso × (1 − % de gordura). A % vem só das medidas do
+ *    corpo, pelo método da Marinha dos EUA (cintura, pescoço, anca nas
+ *    mulheres, e altura). A % da balança fica registada mas não entra nas
+ *    contas. A massa muscular esquelética anda pelos 52% da massa magra nos
+ *    homens e 46% nas mulheres.
  * 2. Padrões de força: múltiplos do peso corporal por nível, definidos para
  *    um atleta de referência (80 kg homem / 60 kg mulher, ~15% de gordura).
  * 3. A força cresce com a massa magra, mas não em linha recta: escala com a
@@ -49,22 +50,26 @@ const STANDARDS_REPS = {
 const STANDARD_F = { lower: 0.75, upper: 0.6 };
 const UPPER = /press|bench|jerk|row|snatch/i;
 
-/* Estimativa de % de gordura quando não há medição directa. */
-function estimateBodyFat(weightKg, heightCm, age, sex, measures) {
-  if (measures && measures.waist && measures.neck && heightCm) {
-    const log = Math.log10;
-    if (sex === 'f' && measures.hip) {
-      return 495 / (1.29579 - 0.35004 * log(measures.waist + measures.hip - measures.neck) + 0.221 * log(heightCm)) - 450;
-    }
-    if (sex !== 'f' && measures.waist > measures.neck) {
-      return 495 / (1.0324 - 0.19077 * log(measures.waist - measures.neck) + 0.15456 * log(heightCm)) - 450;
-    }
+/* % de gordura pelo método da Marinha dos EUA (Hodgdon & Beckett), em cm.
+ * Só usa medidas do corpo: cintura e pescoço (e anca nas mulheres) e altura.
+ *   homens:   495 / (1,0324 − 0,19077·log10(cintura − pescoço) + 0,15456·log10(altura)) − 450
+ *   mulheres: 495 / (1,29579 − 0,35004·log10(cintura + anca − pescoço) + 0,22100·log10(altura)) − 450
+ * Devolve null quando falta alguma medida. */
+function navyBodyFat(measures, heightCm, sex) {
+  if (!measures || !measures.waist || !measures.neck || !heightCm) return null;
+  const log = Math.log10;
+  if (sex === 'f') {
+    if (!measures.hip || measures.waist + measures.hip <= measures.neck) return null;
+    return 495 / (1.29579 - 0.35004 * log(measures.waist + measures.hip - measures.neck) + 0.221 * log(heightCm)) - 450;
   }
-  if (weightKg && heightCm && age) {
-    const bmi = weightKg / Math.pow(heightCm / 100, 2);
-    return 1.2 * bmi + 0.23 * age - (sex === 'f' ? 5.4 : 16.2);
-  }
-  return null;
+  if (measures.waist <= measures.neck) return null;
+  return 495 / (1.0324 - 0.19077 * log(measures.waist - measures.neck) + 0.15456 * log(heightCm)) - 450;
+}
+
+/* Medição mais recente com as medidas que a fórmula precisa. */
+function latestNavyEntry(body, sex) {
+  return body.find((b) => b.measures && b.measures.waist && b.measures.neck &&
+    (sex !== 'f' || b.measures.hip)) || null;
 }
 
 let potentialCtx = null;   // perfil real, para a simulação partir dele
@@ -77,20 +82,19 @@ async function buildPotentialContext(allSets, dateBySession) {
   const withW = body.filter((b) => b.weightKg != null);
   if (!withW.length) return { ok: false, reason: 'Regista uma pesagem no separador Corpo.' };
   const weight = withW[0].weightKg;
-  const age = Number(birthYear) ? new Date().getFullYear() - Number(birthYear) : null;
 
-  const withFat = body.filter((b) => b.bodyFatPct != null);
-  const withMeasures = body.find((b) => b.measures && b.measures.waist && b.measures.neck);
-  let fat = withFat.length ? withFat[0].bodyFatPct : null;
-  let fatSource = fat != null ? 'medida a ' + prettyDate(withFat[0].date) : null;
-  // A medição directa é a melhor fonte; as estimativas servem de reserva
-  // e de verificação cruzada.
-  const navy = withMeasures ? estimateBodyFat(weight, Number(heightCm), age, sex, withMeasures.measures) : null;
+  // A gordura vem só das medidas do corpo (método da Marinha). O valor da
+  // balança de bioimpedância fica registado mas não entra nas contas: varia
+  // muito com a hidratação.
+  if (!Number(heightCm)) return { ok: false, reason: 'Falta a altura em Definições → Perfil.' };
+  const entry = latestNavyEntry(body, sex);
+  const fat = entry ? navyBodyFat(entry.measures, Number(heightCm), sex) : null;
   if (fat == null) {
-    fat = navy != null ? navy : estimateBodyFat(weight, Number(heightCm), age, sex, null);
-    fatSource = navy != null ? 'estimada pelas medidas (método da Marinha)' : 'estimada pelo IMC e idade';
+    return { ok: false, reason: 'Regista a cintura e o pescoço' + (sex === 'f' ? ' e a anca' : '') +
+      ' numa medição (separador Corpo) para calcular a gordura pelo método da Marinha.' };
   }
-  if (fat == null) return { ok: false, reason: 'Falta a % de gordura, ou altura e ano de nascimento em Definições.' };
+  const fatSource = 'método da Marinha, medidas de ' + prettyDate(entry.date);
+  const scale = body.find((b) => b.bodyFatPct != null);
 
   // Melhor 1RM estimado (ou repetições) por movimento.
   const best = {};
@@ -107,7 +111,8 @@ async function buildPotentialContext(allSets, dateBySession) {
   });
 
   return {
-    ok: true, weight: weight, fat: fat, fatSource: fatSource, navy: navy,
+    ok: true, weight: weight, fat: fat, fatSource: fatSource,
+    scaleFat: scale ? scale.bodyFatPct : null,
     sex: sex || 'm', best: best, bestKind: bestKind
   };
 }
@@ -251,9 +256,9 @@ function drawPotential() {
   });
   $('#potential-table').querySelector('tbody').innerHTML = rows.join('');
 
-  const crossCheck = ctx.navy != null && ctx.fatSource.indexOf('medida') === 0
-    ? ' As tuas medidas (método da Marinha) dão ' + dec(ctx.navy) + '%, ' +
-      (Math.abs(ctx.navy - ctx.fat) <= 3 ? 'perto da medição.' : 'diferente da medição — vale a pena medir de novo.')
+  // A balança fica só como referência, fora das contas.
+  const crossCheck = ctx.scaleFat != null
+    ? ' A balança indicava ' + dec(ctx.scaleFat) + '% (não usado).'
     : '';
   $('#potential-hint').textContent =
     'Gordura ' + dec(ctx.fat) + '%, ' + ctx.fatSource + '.' + crossCheck +

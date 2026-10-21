@@ -2,7 +2,7 @@
  * Toda a persistência passa pelo objecto DB definido em db.js.
  * Os gráficos passam pelo objecto Chart definido em chart.js. */
 
-const APP_VERSION = 'v22';
+const APP_VERSION = 'v23';
 
 /* A unidade de cada movimento é o que permite somar e comparar entre WODs.
  * Sem ela, "400" tanto são metros de corrida como repetições. */
@@ -1201,6 +1201,8 @@ function renderDietAnalysis(body) {
 
 async function renderBodyList() {
   const rows = await DB.getBodyMetrics();
+  const heightCm = Number(await DB.getSetting('heightCm', 0));
+  const sex = await DB.getSetting('sex', '');
   const list = $('#body-list');
   list.innerHTML = '';
   $('#empty-body').hidden = rows.length > 0;
@@ -1227,14 +1229,17 @@ async function renderBodyList() {
         const delta = row.weightKg - prev.weightKg;
         const span = document.createElement('span');
         span.className = 'delta';
-        span.textContent = (delta > 0 ? '+' : delta < 0 ? '−' : '±') + Math.abs(delta).toFixed(1);
+        span.textContent = signed(delta);
         w.appendChild(span);
       }
       main.appendChild(w);
     }
 
     const bits = [];
-    if (row.bodyFatPct != null) bits.push(row.bodyFatPct.toFixed(1) + '% MG');
+    // Gordura pelo método da Marinha, a partir das medidas desta medição.
+    const navy = navyBodyFat(row.measures, heightCm, sex);
+    if (navy != null) bits.push('MG ' + navy.toFixed(1).replace('.', ',') + '% (Marinha)');
+    if (row.bodyFatPct != null) bits.push('balança ' + row.bodyFatPct.toFixed(1).replace('.', ',') + '%');
     Object.keys(MEASURE_LABELS).forEach((k) => {
       const v = row.measures ? row.measures[k] : null;
       if (v != null) bits.push(MEASURE_LABELS[k] + ' ' + v);
