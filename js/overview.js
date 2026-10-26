@@ -55,35 +55,47 @@ function icon(name) {
 
 /* ---------- Separador Treino: faixa da semana e alvo ---------- */
 
-/* Sete dias de segunda a domingo; os dias com treino ficam a lima.
- * Tocar num dia com treino abre essa sessão. */
+/* Sessões da semana por slot: { 1: n, 2: n }. */
+function weekSlotCounts(sessions, fromISO, toISO) {
+  const c = { 1: 0, 2: 0 };
+  sessions.forEach((s) => { if (s.date >= fromISO && s.date <= toISO) c[sessionSlot(s)]++; });
+  return c;
+}
+
+/* Sete dias de segunda a domingo, cada um com dois pontos (Treino 1 e 2).
+ * Um dia com algum treino fica destacado; tocar abre o treino mais recente
+ * desse dia. */
 function renderWeekStrip(sessions) {
   const today = todayISO();
   const monday = addDaysISO(today, -((new Date().getDay() + 6) % 7));
   const names = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
   const byDate = {};
-  sessions.forEach((s) => { if (!byDate[s.date]) byDate[s.date] = s; });
+  sessions.forEach((s) => { (byDate[s.date] = byDate[s.date] || []).push(s); });
 
   const host = $('#week-strip');
   host.innerHTML = '';
-  let count = 0;
   names.forEach((name, i) => {
     const date = addDaysISO(monday, i);
-    const s = byDate[date];
-    if (s) count++;
+    const day = byDate[date] || [];
+    const has1 = day.some((s) => sessionSlot(s) === 1);
+    const has2 = day.some((s) => sessionSlot(s) === 2);
     const el = document.createElement('button');
     el.type = 'button';
-    el.className = 'week-day' + (s ? ' has' : '') + (date === today ? ' today' : '') + (date > today ? ' future' : '');
-    el.innerHTML = '<small>' + name + '</small><b>' + Number(date.slice(8)) + '</b><i></i>';
-    el.setAttribute('aria-label', name + ' ' + prettyDate(date) + (s ? ': com treino' : ''));
-    if (s) el.addEventListener('click', () => openEditor(s.id));
+    el.className = 'week-day' + (day.length ? ' has' : '') + (date === today ? ' today' : '') + (date > today ? ' future' : '');
+    el.innerHTML = '<small>' + name + '</small><b>' + Number(date.slice(8)) + '</b>' +
+      '<span class="wd-dots"><i class="' + (has1 ? 'on' : '') + '"></i><i class="' + (has2 ? 'on' : '') + '"></i></span>';
+    el.setAttribute('aria-label', name + ' ' + prettyDate(date) +
+      (has1 ? ', Treino 1' : '') + (has2 ? ', Treino 2' : '') + (day.length ? '' : ', sem treino'));
+    if (day.length) el.addEventListener('click', () => openEditor(day[0].id));
     else el.disabled = true;
     host.appendChild(el);
   });
 
-  const n = sessions.filter((s) => s.date >= monday && s.date <= today).length;
-  $('#wp-count').textContent = n + ' / ' + weeklyTarget;
-  $('#wp-bar').style.width = Math.min(100, (n / weeklyTarget) * 100) + '%';
+  const c = weekSlotCounts(sessions, monday, today);
+  $('#wp-count').textContent = c[1] + ' / ' + weeklyTarget;
+  $('#wp-bar').style.width = Math.min(100, (c[1] / weeklyTarget) * 100) + '%';
+  $('#wp-count2').textContent = c[2] + ' / ' + weeklyTarget2;
+  $('#wp-bar2').style.width = weeklyTarget2 ? Math.min(100, (c[2] / weeklyTarget2) * 100) + '%' : '0';
   $('#sessions-count').textContent = sessions.length ? sessions.length + ' no total' : '';
 }
 
@@ -122,17 +134,22 @@ function renderWeekHero(sessions) {
     if (st !== null) { dietMarked++; if (st) dietDone++; }
   }
 
-  const n = week.length;
-  const left = Math.max(0, weeklyTarget - n);
-  const status = n >= weeklyTarget ? 'No alvo ' + '✓' : 'Faltam ' + left;
+  // Três anéis: Treino 1 (fora), Treino 2 (meio), plano alimentar (dentro).
+  const c = weekSlotCounts(week, '0000-00-00', '9999-99-99');
+  const target = weeklyTarget + weeklyTarget2;
+  const n = c[1] + c[2];
+  const left1 = Math.max(0, weeklyTarget - c[1]);
+  const left2 = Math.max(0, weeklyTarget2 - c[2]);
+  const status = (!left1 && !left2) ? 'No alvo ✓' : 'Faltam ' + (left1 + left2);
 
   Chart.rings($('#week-ring'), [
-    { value: n / weeklyTarget, color: 'var(--load)', color2: 'var(--load-2)' },
+    { value: c[1] / weeklyTarget, color: 'var(--load)', color2: 'var(--load-2)' },
+    { value: weeklyTarget2 ? c[2] / weeklyTarget2 : 0, color: '#3FE0F0', color2: '#5BE3A8' },
     { value: dietMarked ? dietDone / dietMarked : 0, color: '#A99BFF', color2: '#7B6CFF' }
   ],
     '<span class="rc-label">Esta semana</span>' +
-    '<span class="rc-value">' + n + '<small>/' + weeklyTarget + '</small></span>' +
-    '<span class="rc-unit">sessões</span>' +
+    '<span class="rc-value">' + n + '<small>/' + target + '</small></span>' +
+    '<span class="rc-unit">T1 ' + c[1] + '/' + weeklyTarget + ' · T2 ' + c[2] + '/' + weeklyTarget2 + '</span>' +
     '<span class="rc-badge">' + escapeHtml(status) + '</span>');
 
   const sum = (arr, f) => arr.reduce((a, s) => a + (s[f] || 0), 0);
@@ -219,10 +236,13 @@ function renderInsights(sessions, allSets, body) {
   // Frequência das últimas 4 semanas.
   const last28 = sessions.filter((s) => s.date > addDaysISO(today, -28));
   if (sessions.length) {
-    const pw = last28.length / 4;
-    out.push({ tone: pw >= weeklyTarget ? 'good' : 'neutral', ic: 'calendar',
-      title: dec(pw) + ' treinos por semana',
-      text: 'Média das últimas 4 semanas, para um alvo de ' + weeklyTarget + '.' });
+    const pw1 = last28.filter((s) => sessionSlot(s) === 1).length / 4;
+    const pw2 = last28.filter((s) => sessionSlot(s) === 2).length / 4;
+    const ok = pw1 >= weeklyTarget && pw2 >= weeklyTarget2;
+    out.push({ tone: ok ? 'good' : 'neutral', ic: 'calendar',
+      title: dec(pw1 + pw2) + ' treinos por semana',
+      text: 'Últimas 4 semanas: Treino 1 ' + dec(pw1) + ' (alvo ' + weeklyTarget + '), Treino 2 ' +
+        dec(pw2) + ' (alvo ' + weeklyTarget2 + ').' });
   }
 
   // Descanso.
@@ -475,7 +495,8 @@ async function buildForecastContext(body, sessions) {
     dietKcal: pT,   // mantém-se para as verificações "tem plano?"
     offPlan: Number(offPlan) || 0,
     goal: goal != null ? Number(goal) : null,
-    spw: recent28.length / 4,
+    spw: recent28.length / 4,   // sessões por semana, Treino 1 + Treino 2
+    tdpw: new Set(recent28.map((s) => s.date)).size / 4,   // dias com treino por semana
     kcalPerSession: kcalPerSession,
     kcalPerMin: kcalPerMinNow,
     avgHr: hrNow,
@@ -503,7 +524,9 @@ function simulateWeight(ctx, p, spw, weeks, expMult, intensity) {
   const train = (spw * (ctx.kcalPerSession || 0) * (intensity || 1)) / 7;
   // Ingestão média nos dias do plano: mistura de dias de treino e de
   // descanso conforme os treinos por semana do cenário.
-  const intake = planAverage(ctx.planTrain, ctx.planRest, spw);
+  // As calorias do plano dependem dos dias com treino, não do número de
+  // sessões: dois treinos no mesmo dia continuam a ser um dia de treino.
+  const intake = planAverage(ctx.planTrain, ctx.planRest, trainingDaysFor(ctx, spw));
   const calib = calibrationFactor(ctx);
   let deficitSum = 0;
   for (let day = 1; day <= weeks * 7; day++) {
@@ -523,6 +546,13 @@ function planAverage(train, rest, spw) {
   return (d * (train || rest) + (7 - d) * (rest || train)) / 7;
 }
 
+/* Dias de treino por semana num cenário de spw sessões: mantém a proporção
+ * real entre sessões e dias (ex.: 11 sessões em 6 dias), no máximo 7. */
+function trainingDaysFor(ctx, spw) {
+  if (!ctx.spw) return Math.min(7, spw);
+  return Math.min(7, ctx.tdpw * spw / ctx.spw);
+}
+
 /* Gasto estimado pela fórmula, ao peso e frequência actuais. */
 function modelSpend(ctx) {
   if (!ctx.ok) return null;
@@ -537,7 +567,7 @@ function calibrationFactor(ctx) {
   if (!ctx.calibrate || ctx.maintTrain == null) return 1;
   const model = modelSpend(ctx);
   if (!model) return 1;
-  const maint = planAverage(ctx.maintTrain, ctx.maintRest, ctx.spw);
+  const maint = planAverage(ctx.maintTrain, ctx.maintRest, ctx.tdpw);
   return Math.max(0.8, Math.min(1.2, maint / model));
 }
 
@@ -552,12 +582,12 @@ async function renderDietCalcHint() {
     return;
   }
   const spw = ctx.spw;
-  const plan = planAverage(ctx.lossTrain, ctx.lossRest, spw);
+  const plan = planAverage(ctx.lossTrain, ctx.lossRest, ctx.tdpw);
   const model = modelSpend(ctx);
-  const parts = ['Plano activo: ' + (ctx.planMode === 'maint' ? 'manutenção' : 'perda de peso') + '. Com ' + dec(spw) + ' treinos por semana, o plano de perda dá em média ' +
+  const parts = ['Plano activo: ' + (ctx.planMode === 'maint' ? 'manutenção' : 'perda de peso') + '. Com ' + dec(spw) + ' treinos por semana em ' + dec(ctx.tdpw) + ' dias, o plano de perda dá em média ' +
     Math.round(plan) + ' kcal/dia.'];
   if (ctx.maintTrain != null) {
-    const maint = planAverage(ctx.maintTrain, ctx.maintRest, spw);
+    const maint = planAverage(ctx.maintTrain, ctx.maintRest, ctx.tdpw);
     const diff = (maint - model) / model * 100;
     parts.push('A manutenção do plano (' + Math.round(maint) + ' kcal) e a estimativa da fórmula (' +
       Math.round(model) + ' kcal) diferem ' + signed(diff, 0) + '%' +
@@ -721,14 +751,16 @@ function drawForecast() {
     : '';
   $('#forecast-hint').textContent =
     'Valores reais: cumpres o plano em ' + Math.round(ctx.adherence * 100) + '% dos dias marcados e fazes ' +
-    dec(ctx.spw) + ' treinos por semana (≈' + kps + ' kcal líquidas cada, já sem o que gastarias em repouso). ' +
+    dec(ctx.spw) + ' treinos por semana (Treino 1 + Treino 2) em ' + dec(ctx.tdpw) + ' dias, ≈' + kps +
+    ' kcal líquidas cada: ≈' + Math.round(kps * ctx.spw).toLocaleString('pt-PT') +
+    ' kcal por semana de gasto total em treino, já sem o que gastarias em repouso. ' +
     intTxt +
     'Gasto = basal × 1,2 + treino' +
     (calibrationFactor(ctx) !== 1 ? ', acertado ' + signed((calibrationFactor(ctx) - 1) * 100, 0) +
       '% pelo teu plano de manutenção' : '') +
     '; nos dias do plano comes ' + ctx.planTrain + ' kcal nos dias de treino e ' + ctx.planRest +
-    ' nos outros (média ' + Math.round(planAverage(ctx.planTrain, ctx.planRest, st.spw)) + ' com ' +
-    dec(st.spw) + ' treinos/semana); nos dias fora do plano, ' +
+    ' nos outros (média ' + Math.round(planAverage(ctx.planTrain, ctx.planRest, trainingDaysFor(ctx, st.spw))) + ' com ' +
+    dec(trainingDaysFor(ctx, st.spw)) + ' dias de treino por semana); nos dias fora do plano, ' +
     (ctx.offPlan ? '+' + ctx.offPlan + ' kcal acima' : 'o mesmo que gastas') + '. ' +
     'É uma estimativa: a água e o sal mexem o peso 1–2 kg de um dia para o outro, e as fórmulas ' +
     'erram cerca de 10% (a faixa sombreada). Não substitui um nutricionista.';

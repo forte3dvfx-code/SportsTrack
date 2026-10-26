@@ -1,0 +1,6 @@
+# Cópias de segurança e exportações têm dados pessoais (peso, FC, plano
+# alimentar): ficam fora do histórico.
+treino-backup*.json
+treino-*.json
+*.csv
+.env

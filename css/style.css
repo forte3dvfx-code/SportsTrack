@@ -2246,3 +2246,62 @@ body {
   .set-row { grid-template-columns: 18px 1fr 1fr 32px auto auto auto; gap: 4px; }
   .rm-form-row { grid-template-columns: 80px 1fr auto; }
 }
+
+/* ============================================================
+   v27 — dois treinos por dia e presets
+   ============================================================ */
+
+/* Etiqueta T1 / T2 na calha do cartão */
+.card-rail { gap: 6px; }
+
+.slot-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.slot-tag.slot-1 { background: rgba(92, 168, 255, 0.16); color: var(--load); }
+.slot-tag.slot-2 { background: rgba(63, 224, 240, 0.16); color: var(--load-2); }
+
+/* Dois pontos por dia na faixa da semana: Treino 1 e Treino 2 */
+.week-day .wd-dots { display: flex; gap: 4px; margin-top: 3px; }
+.week-day .wd-dots i {
+  width: 6px;
+  height: 6px;
+  margin: 0;
+  border-radius: 50%;
+  background: transparent;
+  border: 1px solid var(--ink-faint);
+}
+.week-day .wd-dots i.on { background: var(--load); border-color: var(--load); }
+.week-day.has .wd-dots i { border-color: rgba(4, 18, 42, 0.45); }
+.week-day.has .wd-dots i.on { background: var(--on-accent); border-color: var(--on-accent); }
+
+.week-progress .wp-second { margin-top: 12px; }
+.progress-2 > i { background: linear-gradient(135deg, #3FE0F0, #5BE3A8); }
+
+/* Editor: escolha do preset */
+.preset-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.preset-row button { font-size: 12px; padding: 8px 12px; white-space: nowrap; }
+#preset-suggest { margin-top: -8px; }
+
+/* Definições: lista de presets */
+.preset-list { display: flex; flex-direction: column; margin-top: 10px; }
+
+.preset-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  gap: 6px;
+  align-items: center;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.preset-item:last-child { border-bottom: none; }
+.preset-info b { display: block; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preset-info small { font-size: 11px; color: var(--ink-faint); }
+.preset-item select { width: auto; padding: 6px 8px; font-size: 13px; }
+
+.rc-unit { font-size: 10px; }

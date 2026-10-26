@@ -412,8 +412,9 @@ function pill(svg, x, y, text, maxX) {
 function renderRings(host, rings, centerHtml) {
   host.innerHTML = '';
   const size = 160;
-  const stroke = 13;
-  const gap = 5;
+  // Com três anéis ficam mais finos, para o centro continuar a ter espaço.
+  const stroke = rings.length > 2 ? 10 : 13;
+  const gap = rings.length > 2 ? 4 : 5;
   const svg = svgEl('svg', { viewBox: '0 0 ' + size + ' ' + size, class: 'rings', role: 'img' });
   const c = size / 2;
 

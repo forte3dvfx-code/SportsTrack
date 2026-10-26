@@ -2,7 +2,7 @@
  * Toda a persistência passa pelo objecto DB definido em db.js.
  * Os gráficos passam pelo objecto Chart definido em chart.js. */
 
-const APP_VERSION = 'v26';
+const APP_VERSION = 'v27';
 
 /* A unidade de cada movimento é o que permite somar e comparar entre WODs.
  * Sem ela, "400" tanto são metros de corrida como repetições. */
@@ -72,6 +72,8 @@ async function init() {
   await loadPrs();
   refreshExercisePickers();
   weeklyTarget = Number(await DB.getSetting('weeklyTarget', 5));
+  weeklyTarget2 = Number(await DB.getSetting('weeklyTarget2', 6));
+  await ensureDefaultPresets();
   bindEvents();
   await renderSessionList();
   await loadDiet();
@@ -162,7 +164,13 @@ function buildCard({ session, sets, wods }) {
   card.type = 'button';
   card.addEventListener('click', () => openEditor(session.id));
 
-  card.appendChild(buildRail(session.date));
+  const rail = buildRail(session.date);
+  const slotTag = document.createElement('span');
+  slotTag.className = 'slot-tag slot-' + sessionSlot(session);
+  slotTag.textContent = 'T' + sessionSlot(session);
+  slotTag.title = SLOT_LABELS[sessionSlot(session)];
+  rail.appendChild(slotTag);
+  card.appendChild(rail);
 
   const main = document.createElement('div');
   main.className = 'card-main';
@@ -306,6 +314,9 @@ async function openEditor(sessionId) {
   $('#btn-delete').hidden = !session;
 
   $('#f-date').value = session ? session.date : todayISO();
+  // Treino 1 (CrossFit) ou Treino 2; numa sessão nova, adivinha pelo dia e hora.
+  setEditorSlot(session ? sessionSlot(session) : await guessSlot(todayISO()));
+  fillPresetSelect($('#f-date').value);
   $('#f-duration').value = session && session.durationMin != null ? session.durationMin : '';
   $('#f-calories').value = session && session.calories != null ? session.calories : '';
   $('#f-avghr').value = session && session.avgHr != null ? session.avgHr : '';
@@ -828,6 +839,7 @@ async function saveEditor() {
     calories: numOrNull($('#f-calories').value),
     avgHr: numOrNull($('#f-avghr').value),
     notes: $('#f-notes').value.trim(),
+    slot: editor.slot === 2 ? 2 : 1,   // 1 = Treino 1 (CrossFit), 2 = Treino 2
     source: 'manual',    // campo preparado para quando houver importação Garmin
     externalId: null,
     updatedAt: new Date().toISOString()
@@ -1482,7 +1494,8 @@ function getAnnotatedSets() {
   return DB.getAllSets().then(annotateSets);
 }
 
-let weeklyTarget = 5;        // alvo de sessões por semana, editável em Definições
+let weeklyTarget = 5;        // alvo semanal do Treino 1 (CrossFit), editável em Definições
+let weeklyTarget2 = 6;       // alvo semanal do Treino 2
 let currentLens = 'resumo';
 let currentPeriodDays = 0;   // 0 = todos os treinos registados
 
@@ -1582,19 +1595,27 @@ function renderSessionsLens(allSessions) {
 
 function renderConsistency(allSessions, inPeriod) {
   const target = weeklyTarget;
+  // Uma semana está no alvo quando cumpre os dois: Treino 1 e Treino 2.
+  // O alvo do Treino 2 só conta a partir da primeira semana em que houve
+  // um Treino 2, para o histórico antigo não ficar todo "falhado".
+  const t2Weeks = allSessions.filter((s) => sessionSlot(s) === 2).map((s) => weekKey(s.date)).sort();
+  const t2Start = t2Weeks.length ? t2Weeks[0] : null;
+  const hit = (w) => bySlot[w] && bySlot[w][1] >= target &&
+    (!t2Start || w < t2Start || !weeklyTarget2 || bySlot[w][2] >= weeklyTarget2);
 
   // Dias distintos com treino: duas sessões no mesmo dia contam como um dia.
   const days = {};
   allSessions.forEach((s) => { days[s.date] = (days[s.date] || 0) + 1; });
   Chart.heatmap($('#heatmap-host'), days, { weeks: 53 });
 
-  const byWeek = {};
+  const bySlot = {};
   allSessions.forEach((s) => {
     const k = weekKey(s.date);
-    byWeek[k] = (byWeek[k] || 0) + 1;
+    bySlot[k] = bySlot[k] || { 1: 0, 2: 0 };
+    bySlot[k][sessionSlot(s)]++;
   });
 
-  const weeks = Object.keys(byWeek).sort();
+  const weeks = Object.keys(bySlot).sort();
   const thisWeek = weekKey(todayISO());
 
   // Sequência: a semana em curso não conta como falhada, porque ainda não
@@ -1602,24 +1623,24 @@ function renderConsistency(allSessions, inPeriod) {
   let current = 0;
   for (let i = weeks.length - 1; i >= 0; i--) {
     if (weeks[i] === thisWeek) continue;
-    if (byWeek[weeks[i]] >= target) current++;
+    if (hit(weeks[i])) current++;
     else break;
   }
 
   let best = 0;
   let run = 0;
   weeks.forEach((w) => {
-    if (byWeek[w] >= target) { run++; best = Math.max(best, run); }
+    if (hit(w)) { run++; best = Math.max(best, run); }
     else run = 0;
   });
 
-  const weeksAtTarget = weeks.filter((w) => byWeek[w] >= target).length;
+  const weeksAtTarget = weeks.filter(hit).length;
   const pct = weeks.length ? Math.round((weeksAtTarget / weeks.length) * 100) : 0;
 
   const host = $('#consistency-tiles');
   host.innerHTML = '';
   [
-    ['Alvo', String(target), 'por semana'],
+    ['Alvo', target + (weeklyTarget2 ? ' + ' + weeklyTarget2 : ''), 'T1 + T2 por semana'],
     ['Sequência', String(current), current === 1 ? 'semana' : 'semanas'],
     ['Melhor', String(best), best === 1 ? 'semana' : 'semanas'],
     ['Semanas no alvo', pct + '%', 'do histórico']
@@ -1854,7 +1875,7 @@ function renderPerWeekChart(inPeriod) {
 
   Chart.bar($('#chart-perweek'), bars.slice(-26), {
     format: (v) => v.toFixed(0) + ' treinos',
-    target: weeklyTarget
+    target: weeklyTarget + weeklyTarget2   // as barras contam os dois treinos
   });
 }
 
@@ -2850,6 +2871,8 @@ async function renderSettings() {
   $('#p-maxhr').value = await DB.getSetting('maxHr', '') || '';
   $('#p-resthr').value = await DB.getSetting('restingHr', '') || '';
   $('#p-weekly-target').value = String(weeklyTarget);
+  $('#p-weekly-target2').value = String(weeklyTarget2);
+  renderPresetList();
   const goalWeight = await DB.getSetting('goalWeight', null);
   // Sem valor gravado, mostram-se as calorias por omissão dos dois planos.
   const kcalFields = [['#p-diet-train', 'dietKcalTrain'], ['#p-diet-rest', 'dietKcalRest'],
@@ -3294,8 +3317,14 @@ function bindEvents() {
   $('#p-weekly-target').addEventListener('change', async (ev) => {
     weeklyTarget = Number(ev.target.value);
     await DB.setSetting('weeklyTarget', weeklyTarget);
-    toast('Alvo: ' + weeklyTarget + ' sessões por semana');
+    toast('Alvo do Treino 1: ' + weeklyTarget + ' por semana');
   });
+  $('#p-weekly-target2').addEventListener('change', async (ev) => {
+    weeklyTarget2 = Number(ev.target.value);
+    await DB.setSetting('weeklyTarget2', weeklyTarget2);
+    toast('Alvo do Treino 2: ' + weeklyTarget2 + ' por semana');
+  });
+  bindPresetEvents();
   [['#p-diet-train', 'dietKcalTrain'], ['#p-diet-rest', 'dietKcalRest'],
    ['#p-maint-train', 'maintKcalTrain'], ['#p-maint-rest', 'maintKcalRest']].forEach(([sel, key]) => {
     $(sel).addEventListener('change', async (ev) => {

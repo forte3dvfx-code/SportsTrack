@@ -1,13 +1,14 @@
 /* db.js — camada de persistência (IndexedDB)
  * Todas as funções devolvem Promises. Sem dependências externas.
  *
+ * VERSÃO 5: acrescenta a store 'presets' (treinos-modelo editáveis).
  * VERSÃO 4: acrescenta a store 'prs' (tabela dos RM, um por movimento).
  * VERSÃO 3: acrescenta a store 'diet' (marcação diária do plano alimentar).
  * VERSÃO 2: acrescentou a store 'settings'.
  * As migrações são aditivas — nada do que está gravado se perde. */
 
 const DB_NAME = 'treino-db';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 
 let _db = null;
 
@@ -140,6 +141,10 @@ function openDB() {
       if (!db.objectStoreNames.contains('prs')) {
         db.createObjectStore('prs', { keyPath: 'exerciseId' });
       }
+      // Novo na versão 5. Treinos-modelo (ex.: "Treino 2 · Quinta").
+      if (!db.objectStoreNames.contains('presets')) {
+        db.createObjectStore('presets', { keyPath: 'id' });
+      }
     };
 
     req.onsuccess = () => { _db = req.result; resolve(_db); };
@@ -225,7 +230,7 @@ function deleteExercise(id) {
 
 function getSessions() {
   return getAll('sessions').then((rows) =>
-    rows.sort((a, b) => b.date.localeCompare(a.date))
+    rows.sort((a, b) => b.date.localeCompare(a.date) || (b.slot === 2 ? 2 : 1) - (a.slot === 2 ? 2 : 1))
   );
 }
 
@@ -332,6 +337,25 @@ function deletePr(exerciseId) {
   return tx('prs', 'readwrite', (t) => t.objectStore('prs').delete(exerciseId));
 }
 
+/* ---------- Presets (treinos-modelo) ----------
+ * { id, name, slot, weekday (1 = segunda … 7 = domingo, ou null), format,
+ *   roundsPlanned, capMin, description, movements: [{ name, qty, weightKg,
+ *   everyRound, scheme }] } — os movimentos vão pelo nome, para o preset
+ *   sobreviver a importações em catálogos com outros ids. */
+
+function getPresets() {
+  return getAll('presets').then((rows) =>
+    rows.sort((a, b) => (a.weekday || 9) - (b.weekday || 9) || a.name.localeCompare(b.name)));
+}
+
+function savePreset(record) {
+  return tx('presets', 'readwrite', (t) => t.objectStore('presets').put(record));
+}
+
+function deletePreset(id) {
+  return tx('presets', 'readwrite', (t) => t.objectStore('presets').delete(id));
+}
+
 /* ---------- Definições ---------- */
 
 async function getSetting(key, fallback) {
@@ -347,9 +371,9 @@ function setSetting(key, value) {
 /* ---------- Exportar / importar ---------- */
 
 async function exportAll() {
-  const [sessions, sets, wods, exercisesRows, bodyMetrics, diet, prs] = await Promise.all([
+  const [sessions, sets, wods, exercisesRows, bodyMetrics, diet, prs, presets] = await Promise.all([
     getAll('sessions'), getAll('sets'), getAll('wods'),
-    getAll('exercises'), getAll('bodyMetrics'), getAll('diet'), getAll('prs')
+    getAll('exercises'), getAll('bodyMetrics'), getAll('diet'), getAll('prs'), getAll('presets')
   ]);
   return {
     app: 'treino',
@@ -362,7 +386,8 @@ async function exportAll() {
       exercises: exercisesRows,
       bodyMetrics: bodyMetrics,
       diet: diet,
-      prs: prs
+      prs: prs,
+      presets: presets
     }
   };
 }
@@ -374,7 +399,7 @@ async function exportAll() {
 async function importAll(payload) {
   if (!payload || !payload.data) throw new Error('Ficheiro sem o campo "data".');
   const d = payload.data;
-  const result = { sessions: 0, sets: 0, wods: 0, exercises: 0, bodyMetrics: 0, diet: 0, prs: 0 };
+  const result = { sessions: 0, sets: 0, wods: 0, exercises: 0, bodyMetrics: 0, diet: 0, prs: 0, presets: 0 };
 
   const local = await getExercises();
   const byName = {};
@@ -410,7 +435,7 @@ async function importAll(payload) {
   const prByEx = {};
   localPrs.forEach((p) => { prByEx[p.exerciseId] = p; });
 
-  await tx(['sessions', 'sets', 'wods', 'exercises', 'bodyMetrics', 'diet', 'prs'], 'readwrite', (t) => {
+  await tx(['sessions', 'sets', 'wods', 'exercises', 'bodyMetrics', 'diet', 'prs', 'presets'], 'readwrite', (t) => {
     toInsert.forEach((e) => t.objectStore('exercises').put(e));
     unitUpdates.forEach((u) => {
       const found = local.find((x) => x.id === u.id);
@@ -471,6 +496,13 @@ async function importAll(payload) {
       t.objectStore('prs').put(copy);
       result.prs++;
     });
+
+    // Presets: pelo id; os movimentos já vêm pelo nome.
+    (d.presets || []).forEach((p) => {
+      if (!p || !p.id || !p.name) return;
+      t.objectStore('presets').put(p);
+      result.presets++;
+    });
   });
 
   return result;
@@ -478,8 +510,8 @@ async function importAll(payload) {
 
 /* Apaga tudo menos as definições. Usado só pelo botão de reposição. */
 function clearAllData() {
-  return tx(['sessions', 'sets', 'wods', 'exercises', 'bodyMetrics', 'diet', 'prs'], 'readwrite', (t) => {
-    ['sessions', 'sets', 'wods', 'exercises', 'bodyMetrics', 'diet', 'prs']
+  return tx(['sessions', 'sets', 'wods', 'exercises', 'bodyMetrics', 'diet', 'prs', 'presets'], 'readwrite', (t) => {
+    ['sessions', 'sets', 'wods', 'exercises', 'bodyMetrics', 'diet', 'prs', 'presets']
       .forEach((name) => t.objectStore(name).clear());
   });
 }
@@ -511,6 +543,9 @@ const DB = {
   getPrs: getPrs,
   savePr: savePr,
   deletePr: deletePr,
+  getPresets: getPresets,
+  savePreset: savePreset,
+  deletePreset: deletePreset,
   getSetting: getSetting,
   setSetting: setSetting,
   exportAll: exportAll,
