@@ -4,3 +4,7 @@ treino-backup*.json
 treino-*.json
 *.csv
 .env
+
+# Material de referência e planos pessoais (nutricionista, PDFs): nunca no repositório público.
+refs/
+plano*.json
