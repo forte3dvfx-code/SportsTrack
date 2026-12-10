@@ -109,6 +109,7 @@ async function renderOverview() {
   $('#greet').textContent = greeting();
   $('#greet-date').textContent = prettyDate(todayISO());
 
+  await renderDashResumo(sessions, allSets, body);
   renderWeekHero(sessions);
   const ctx = await buildForecastContext(body, sessions);
   renderForecastMini(ctx);
@@ -120,6 +121,7 @@ async function renderOverview() {
 /* Anel exterior: sessões da semana contra o alvo.
  * Anel interior: dias cumpridos do plano alimentar, sobre os dias marcados. */
 function renderWeekHero(sessions) {
+  if (!$('#week-ring')) return;   // v31: substituído pelos mosaicos de comparação
   const thisWeek = weekKey(todayISO());
   const lastWeekKey = weekKey(addDaysISO(todayISO(), -7));
   const week = sessions.filter((s) => weekKey(s.date) === thisWeek);

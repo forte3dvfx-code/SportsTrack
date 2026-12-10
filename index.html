@@ -9,6 +9,16 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="css/style.css">
+<script>
+  /* Tema escolhido aplicado antes de desenhar, para não piscar o outro. */
+  try {
+    document.documentElement.dataset.theme = localStorage.getItem('st-theme') || 'grafite';
+    document.documentElement.dataset.accent = localStorage.getItem('st-accent') || 'salvia';
+  } catch (e) {
+    document.documentElement.dataset.theme = 'grafite';
+    document.documentElement.dataset.accent = 'salvia';
+  }
+</script>
 </head>
 <body>
 
@@ -101,16 +111,20 @@
       <button class="seg is-active" data-lens="resumo" role="tab">Resumo</button>
       <button class="seg" data-lens="sessoes" role="tab">Sessões</button>
       <button class="seg" data-lens="forca" role="tab">Força</button>
-      <button class="seg" data-lens="wod" role="tab">WOD</button>
+      <button class="seg" data-lens="wod" role="tab">WOD · HYROX</button>
       <button class="seg" data-lens="corpo" role="tab">Corpo</button>
+    </div>
+    <!-- Comparar só o Treino 1 ou só o Treino 2 (Sessões, Força, WOD · HYROX) -->
+    <div class="segmented small slot-filter" id="slot-filter" hidden aria-label="Treino a comparar">
+      <button type="button" class="seg is-active" data-slot="0">Todos</button>
+      <button type="button" class="seg" data-slot="1">Treino 1</button>
+      <button type="button" class="seg" data-slot="2">Treino 2</button>
     </div>
 
     <!-- ---------- LENTE: RESUMO ---------- -->
     <div data-lens-panel="resumo">
-      <section class="hero-card">
-        <div id="week-ring" class="hero-ring"></div>
-        <div id="week-stats" class="hero-stats"></div>
-      </section>
+      <div id="dash-resumo" class="dash"></div>
+      <h2 class="section-title">Mais detalhe</h2>
 
       <section class="panel">
         <div class="panel-head">
@@ -146,6 +160,8 @@
 
     <!-- ---------- LENTE: SESSÕES ---------- -->
     <div data-lens-panel="sessoes" hidden>
+      <div id="dash-sessoes" class="dash"></div>
+      <h2 class="section-title">Por período</h2>
 
       <label class="field period-field">
         <span class="label">Período</span>
@@ -222,6 +238,7 @@
 
     <!-- ---------- LENTE: FORÇA ---------- -->
     <div data-lens-panel="forca" hidden>
+      <div id="dash-forca" class="dash"></div>
       <section class="panel">
         <div class="panel-head">
           <h2>Os meus RM</h2>
@@ -322,66 +339,14 @@
 
     </div>
 
-    <!-- ---------- LENTE: WOD ---------- -->
+    <!-- ---------- LENTE: WOD E HYROX ---------- -->
     <div data-lens-panel="wod" hidden>
-      <section class="panel">
-        <h2>WOD</h2>
-        <div class="segmented small" id="wod-group">
-          <button type="button" class="seg is-active" data-group="moves">Agrupar por movimentos</button>
-          <button type="button" class="seg" data-group="name">Por nome</button>
-        </div>
-        <select id="ev-wod" aria-label="WOD a analisar"></select>
-        <div id="wod-strip" class="strip-host"></div>
-        <div id="wod-matrix"></div>
-        <div id="chart-wod" class="chart-host"></div>
-        <p class="hint" id="wod-hint"></p>
-        <div class="table-wrap">
-          <table class="data-table" id="wod-table">
-            <thead>
-              <tr><th>Data</th><th>Resultado</th><th>Escala</th><th>%FCmáx</th><th>kcal/min</th></tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <p class="hint" id="wod-intensity-hint">
-        </p>
-        <p class="hint">Toca numa linha para ver o treino em detalhe. Por movimentos,
-        juntam-se WODs do mesmo formato que partilham pelo menos 60% dos
-        movimentos — nomes genéricos como "Hyrox" deixam de misturar treinos diferentes.</p>
-        <div id="wod-similar"></div>
-      </section>
-
-      <section class="panel">
-        <h2>Intensidade de cada WOD</h2>
-        <div class="segmented small" id="wod-int-sort">
-          <button type="button" class="seg is-active" data-sort="recent">Mais recentes</button>
-          <button type="button" class="seg" data-sort="hard">Mais intensos</button>
-        </div>
-        <div class="tiles" id="wod-domain-tiles"></div>
-        <div id="wod-intensity-list" class="int-list"></div>
-        <p class="hint">Intensidade = carga cardíaca por minuto (pontos/min), que compara
-        WODs diferentes entre si. A FC e as calorias são as da sessão inteira, por isso
-        incluem a parte de força quando a houve. Compara de preferência dentro do mesmo
-        domínio de tempo: curtos, médios e longos esforçam o corpo de maneira diferente.</p>
-      </section>
-      <section class="panel">
-        <h2>Movimento entre WODs</h2>
-        <select id="ev-wod-move" aria-label="Movimento a comparar"></select>
-        <div id="chart-move-volume" class="chart-host"></div>
-        <div class="table-wrap">
-          <table class="data-table" id="move-table">
-            <thead>
-              <tr><th>Data</th><th>WOD</th><th>Volume</th><th>Carga</th></tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <p class="hint" id="move-hint"></p>
-      </section>
+      <div id="cond-host" class="dash"></div>
     </div>
 
 
     <div data-lens-panel="corpo" hidden>
+      <div id="dash-corpo" class="dash"></div>
       <section class="panel">
         <h2>Previsão de peso</h2>
         <div class="tiles" id="forecast-tiles"></div>
@@ -520,6 +485,24 @@
   <!-- ============ SEPARADOR: DEFINIÇÕES ============ -->
   <section class="view" id="view-definicoes" data-view="definicoes" hidden>
     <header class="topbar"><h1>Definições</h1></header>
+
+    <section class="panel">
+      <h2>Aspeto</h2>
+      <div class="segmented" id="p-theme">
+        <button type="button" class="seg is-active" data-theme="grafite">Grafite · escuro</button>
+        <button type="button" class="seg" data-theme="papel">Papel · claro</button>
+      </div>
+      <p class="hint">O Grafite lê-se melhor no ginásio e gasta menos bateria em ecrãs OLED; o Papel é mais confortável de dia.</p>
+      <p class="sub-title">Cor de destaque</p>
+      <div class="accent-pick" id="p-accent" role="radiogroup" aria-label="Cor de destaque">
+        <button type="button" class="acc" data-accent="salvia" role="radio"><i></i><span>Sálvia</span></button>
+        <button type="button" class="acc" data-accent="laranja" role="radio"><i></i><span>Laranja</span></button>
+        <button type="button" class="acc" data-accent="azul" role="radio"><i></i><span>Azul</span></button>
+        <button type="button" class="acc" data-accent="lima" role="radio"><i></i><span>Lima</span></button>
+        <button type="button" class="acc" data-accent="violeta" role="radio"><i></i><span>Violeta</span></button>
+      </div>
+      <p class="hint">Muda o botão +, os anéis, os gráficos e o brilho do fundo. Com a Sálvia, as melhorias passam a azul-esverdeado para não se confundirem com o destaque.</p>
+    </section>
 
     <section class="panel">
       <h2>Cópia de segurança</h2>
@@ -1122,6 +1105,23 @@
 
 <div class="toast" id="toast" hidden></div>
 
+<!-- Painel que sobe: o detalhe de um cartão abre aqui por cima da página -->
+<div class="sheet" id="sheet" hidden>
+  <div class="sheet-backdrop" data-sheet-close></div>
+  <section class="sheet-panel" id="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-grab" id="sheet-grab"><i></i></div>
+    <header class="sheet-head">
+      <span id="sheet-icon"></span>
+      <div class="sheet-t"><small id="sheet-kicker"></small><h2 id="sheet-title"></h2></div>
+      <button type="button" class="sheet-x" id="sheet-x" data-sheet-close aria-label="Fechar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div class="sheet-hero" id="sheet-hero" hidden></div>
+    <div class="sheet-body" id="sheet-body"></div>
+  </section>
+</div>
+
 <script src="js/db.js"></script>
 <script src="js/drive.js"></script>
 <script src="js/chart.js"></script>
@@ -1132,6 +1132,8 @@
 <script src="js/presets.js"></script>
 <script src="js/library.js"></script>
 <script src="js/timer.js"></script>
+<script src="js/dash.js"></script>
+<script src="js/cond.js"></script>
 <script src="js/nutri.js"></script>
 <script src="js/app.js"></script>
 </body>

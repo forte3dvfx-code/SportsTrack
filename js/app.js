@@ -2,7 +2,7 @@
  * Toda a persistência passa pelo objecto DB definido em db.js.
  * Os gráficos passam pelo objecto Chart definido em chart.js. */
 
-const APP_VERSION = 'v30';
+const APP_VERSION = 'v33';
 
 /* A unidade de cada movimento é o que permite somar e comparar entre WODs.
  * Sem ela, "400" tanto são metros de corrida como repetições. */
@@ -46,7 +46,7 @@ const INTENTS = {
   leve:      { label: 'Leve',      color: '#8B93A7' },
   moderado:  { label: 'Moderado',  color: '#FFA552' },
   pesado:    { label: 'Pesado',    color: '#FF4D6A' },
-  teste:     { label: 'Teste PR',  color: '#F5F5F7' },
+  teste:     { label: 'Teste PR',  color: 'var(--ink)' },
   '':        { label: 'Sem referência', color: '#63656E' }
 };
 
@@ -67,6 +67,7 @@ const $ = (sel) => document.querySelector(sel);
 
 async function init() {
   await DB.openDB();
+  await loadTheme();
   exercises = await DB.seedExercisesIfEmpty();
   indexExercises();
   await loadPrs();
@@ -74,6 +75,7 @@ async function init() {
   weeklyTarget = Number(await DB.getSetting('weeklyTarget', 5));
   weeklyTarget2 = Number(await DB.getSetting('weeklyTarget2', 6));
   await ensureDefaultPresets();
+  await ensureLiftVariants();
   bindEvents();
   await renderSessionList();
   await loadDiet();
@@ -1293,11 +1295,11 @@ function renderDietAnalysis(body) {
     cur.setDate(cur.getDate() + 1);
   }
 
-  // Peso da semana: a última pesagem dessa semana.
-  weights.slice().sort((a, b) => a.date.localeCompare(b.date)).forEach((w) => {
-    const k = weekKey(w.date);
-    if (!byWeek[k]) byWeek[k] = { done: 0, marked: 0, weight: null };
-    byWeek[k].weight = w.weightKg;
+  // Peso da semana: a MÉDIA das pesagens dessa semana (v31). A última
+  // pesagem sozinha fazia a variação semanal oscilar com a água do dia.
+  weeklyWeightAverages(weights).forEach((w) => {
+    if (!byWeek[w.key]) byWeek[w.key] = { done: 0, marked: 0, weight: null };
+    byWeek[w.key].weight = w.avg;
   });
 
   const keys = Object.keys(byWeek).sort();
@@ -1622,29 +1624,37 @@ async function renderEvolution() {
   const activeLens = document.querySelector('#lens-picker .seg.is-active');
   if (activeLens) activeLens.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
+  // Sessões, Força e WOD podem ver só o Treino 1 ou só o Treino 2.
+  syncSlotFilter();
+
   if (currentLens === 'resumo') {
     await renderOverview();
     return;
   }
 
   if (currentLens === 'sessoes') {
-    const sessions = await DB.getSessions();
+    const sessions = bySlot(await DB.getSessions());
     await loadCompareProfile();
+    renderDashSessoes(sessions);
     renderSessionsLens(sessions);
     renderLoadSection(sessions);
     return;
   }
 
   if (currentLens === 'forca') {
-    const [sessions, allSets] = await Promise.all([
+    const [allSessions, everySet] = await Promise.all([
       DB.getSessions(), getAnnotatedSets()
     ]);
+    const sessions = bySlot(allSessions);
+    const keep = new Set(sessions.map((s) => s.id));
+    const allSets = slotFilter ? everySet.filter((s) => keep.has(s.sessionId)) : everySet;
     const dateBySession = {};
     const intentBySession = {};
     sessions.forEach((s) => {
       dateBySession[s.id] = s.date;
       intentBySession[s.id] = s.intent || '';
     });
+    renderDashForca(allSets, dateBySession);
     renderStrengthSection(allSets, dateBySession, intentBySession);
     renderVolumeSection(allSets, dateBySession);
     await renderPatternSection(allSets, dateBySession);
@@ -1654,24 +1664,18 @@ async function renderEvolution() {
   }
 
   if (currentLens === 'wod') {
-    const [sessions, allWods] = await Promise.all([
-      DB.getSessions(), DB.getAllWods()
+    const [sessions, allWods, allSets] = await Promise.all([
+      DB.getSessions(), DB.getAllWods(), DB.getAllSets()
     ]);
-    const dateBySession = {};
-    const sessionById = {};
-    sessions.forEach((s) => {
-      dateBySession[s.id] = s.date;
-      sessionById[s.id] = s;
-    });
     await loadCompareProfile();
-    renderWodSection(allWods, dateBySession, sessionById);
-    renderMoveSection(allWods, dateBySession);
+    renderCondLens(bySlot(sessions), allWods, allSets);
     return;
   }
 
   const [body, sessionsForBmr] = await Promise.all([
     DB.getBodyMetrics(), DB.getSessions()
   ]);
+  await renderDashCorpo(body);
   renderWeightSection(body);
   renderMeasureSection(body);
   renderDietAnalysis(body);
@@ -1985,7 +1989,7 @@ function renderPerWeekChart(inPeriod) {
 
   Chart.bar($('#chart-perweek'), bars.slice(-26), {
     format: (v) => v.toFixed(0) + ' treinos',
-    target: weeklyTarget + weeklyTarget2   // as barras contam os dois treinos
+    target: slotFilter === 1 ? weeklyTarget : slotFilter === 2 ? weeklyTarget2 : weeklyTarget + weeklyTarget2
   });
 }
 
@@ -2425,11 +2429,10 @@ function fillPrList(rows) {
   });
 }
 
+/* v31: o gráfico mostra a média de cada semana (pesagens soltas mexem ±1 kg
+ * com água e sal e escondiam a tendência). As pesagens ficam na lista do Corpo. */
 function renderWeightSection(body) {
-  const points = body
-    .filter((b) => b.weightKg != null)
-    .map((b) => ({ x: b.date, y: b.weightKg }))
-    .sort((a, b) => a.x.localeCompare(b.x));
+  const points = weeklyWeightAverages(body).map((w) => ({ x: weekMondayISO(w.key), y: w.avg }));
   Chart.line($('#chart-weight'), points, { format: (v) => v.toFixed(1) + ' kg' });
 }
 
@@ -2531,410 +2534,6 @@ function pctReserve(avgHr) {
 function kcalPerMin(session) {
   if (!session || !session.calories || !session.durationMin) return null;
   return session.calories / session.durationMin;
-}
-
-/* As quatro combinações possíveis de escala e resultado. É esta cruz que
- * responde a "como reagi ao treino": Rx dentro do tempo e Scaled fora do
- * tempo são mundos diferentes, e a média de ambos não significa nada. */
-const OUTCOMES = {
-  rxIn:      { label: 'Rx · dentro',     short: 'R✓', color: 'var(--load)' },
-  rxOut:     { label: 'Rx · cap',        short: 'R✕', color: 'var(--oxide)' },
-  scaledIn:  { label: 'Scaled · dentro', short: 'S✓', color: '#8B93A7' },
-  scaledOut: { label: 'Scaled · cap',    short: 'S✕', color: '#63656E' }
-};
-
-function outcomeKey(w) {
-  const isRx = (w.scaling === 'rx' || w.scaling === 'rxplus');
-  const inTime = (w.finished !== false);
-  return isRx ? (inTime ? 'rxIn' : 'rxOut') : (inTime ? 'scaledIn' : 'scaledOut');
-}
-
-/* Comparação do mesmo movimento entre WODs diferentes. É isto que as
- * unidades vêm permitir: somar 400 m de corrida de um WOD com 800 m de
- * outro, e manter separado das calorias e das repetições. */
-function renderMoveSection(allWods, dateBySession) {
-  const select = $('#ev-wod-move');
-  const tbody = $('#move-table').querySelector('tbody');
-
-  // Uma entrada por movimento e por WOD, com o total já multiplicado
-  // pelas rondas quando o movimento se repete em cada uma.
-  const byExercise = {};
-  allWods.forEach((w) => {
-    const date = dateBySession[w.sessionId];
-    if (!date || !Array.isArray(w.movements)) return;
-    w.movements.forEach((m) => {
-      if (!m.exerciseId) return;
-      const total = movementTotal(w, m);
-      if (!byExercise[m.exerciseId]) byExercise[m.exerciseId] = [];
-      byExercise[m.exerciseId].push({
-        date: date,
-        wodName: w.name || 'WOD',
-        total: total,
-        weightKg: m.weightKg,
-        scheme: m.scheme
-      });
-    });
-  });
-
-  const ids = Object.keys(byExercise)
-    .sort((a, b) => byExercise[b].length - byExercise[a].length ||
-                    exerciseName(a).localeCompare(exerciseName(b), 'en'));
-
-  const previous = select.value;
-  select.innerHTML = '';
-  ids.forEach((id) => {
-    const opt = document.createElement('option');
-    opt.value = id;
-    opt.textContent = exerciseName(id) + '  (' + byExercise[id].length + ')';
-    select.appendChild(opt);
-  });
-  if (ids.indexOf(previous) >= 0) select.value = previous;
-
-  if (!ids.length) {
-    select.hidden = true;
-    $('#chart-move-volume').innerHTML =
-      '<p class="chart-empty">Acrescenta movimentos aos WODs para os comparares entre treinos.</p>';
-    tbody.innerHTML = '';
-    $('#move-hint').textContent = '';
-    return;
-  }
-  select.hidden = false;
-
-  const chosen = select.value || ids[0];
-  const unit = exerciseUnit(chosen);
-  const rows = byExercise[chosen].slice().sort((a, b) => a.date.localeCompare(b.date));
-
-  const points = rows.filter((r) => r.total != null)
-    .map((r) => ({ x: r.date, y: r.total }));
-
-  Chart.line($('#chart-move-volume'), points, {
-    format: (v) => Math.round(v).toLocaleString('pt-PT') + ' ' + UNITS[unit]
-  });
-
-  tbody.innerHTML = '';
-  rows.slice().reverse().forEach((r) => {
-    const tr = document.createElement('tr');
-    tr.innerHTML =
-      '<td>' + prettyDate(r.date) + '</td>' +
-      '<td class="move-wod">' + escapeHtml(r.wodName) + '</td>' +
-      '<td>' + (r.total != null
-        ? Math.round(r.total).toLocaleString('pt-PT') + ' ' + UNITS[unit]
-        : '<span class="muted">máx</span>') + '</td>' +
-      '<td>' + (r.weightKg != null ? r.weightKg + ' kg' : '—') + '</td>';
-    tbody.appendChild(tr);
-  });
-
-  const withQty = rows.filter((r) => r.total != null);
-  const sum = withQty.reduce((a, r) => a + r.total, 0);
-  $('#move-hint').textContent =
-    'Total acumulado: ' + Math.round(sum).toLocaleString('pt-PT') + ' ' + UNITS[unit] +
-    ' em ' + rows.length + (rows.length === 1 ? ' treino' : ' treinos') + '. ' +
-    'Os valores por ronda já vêm multiplicados pelas rondas prescritas; ' +
-    'buy-ins e acessórios contam uma vez só.';
-}
-
-function renderWodSection(allWods, dateBySession, sessionById) {
-  const select = $('#ev-wod');
-
-  // Grupos por movimentos (por omissão) ou por nome — ver compare.js.
-  // Nomes genéricos como "Hyrox" cobrem treinos diferentes; agrupar pelos
-  // movimentos é o que garante que se comparam tempos comparáveis.
-  document.querySelectorAll('#wod-group .seg').forEach((b) => {
-    b.classList.toggle('is-active', b.dataset.group === wodGroupMode);
-  });
-  const choices = wodChoices(allWods);
-  const names = choices.map((c) => c.key);
-  const previous = select.value;
-  select.innerHTML = '';
-  choices.forEach((c) => {
-    const opt = document.createElement('option');
-    opt.value = c.key;
-    opt.textContent = c.label;
-    select.appendChild(opt);
-  });
-  if (names.indexOf(previous) >= 0) select.value = previous;
-
-  const tbody = $('#wod-table').querySelector('tbody');
-  renderWodIntensity(allWods, sessionById);
-
-  if (!names.length) {
-    select.hidden = true;
-    $('#wod-strip').innerHTML = '';
-    $('#wod-matrix').innerHTML = '';
-    $('#chart-wod').innerHTML = '<p class="chart-empty">Regista um WOD com nome para o comparares.</p>';
-    $('#wod-hint').textContent = '';
-    $('#wod-intensity-hint').textContent = '';
-    tbody.innerHTML = '';
-    return;
-  }
-  select.hidden = false;
-
-  const chosen = select.value || names[0];
-  const group = choices.find((c) => c.key === chosen) || choices[0];
-  renderSimilar(group, allWods, dateBySession);
-  const attempts = group.wods
-    .map((w) => ({ wod: w, date: dateBySession[w.sessionId], session: sessionById[w.sessionId] }))
-    .filter((a) => a.date)
-    .sort((a, b) => a.date.localeCompare(b.date));
-
-  const isAmrap = attempts.filter((a) => a.wod.format === 'amrap').length > attempts.length / 2;
-  const hasCap = attempts.some((a) => a.wod.capMin != null || a.wod.finished === false);
-
-  renderOutcomeStrip(attempts, isAmrap);
-  renderOutcomeMatrix(attempts, isAmrap);
-  renderWodChart(attempts, isAmrap, hasCap);
-  renderWodTable(attempts, tbody);
-}
-
-/* Sequência de tentativas, da mais antiga para a mais recente. Lê-se de
- * relance se estás a passar mais vezes dentro do tempo. */
-function renderOutcomeStrip(attempts, isAmrap) {
-  const host = $('#wod-strip');
-  if (isAmrap) { host.innerHTML = ''; return; }
-
-  const items = attempts.map((a) => {
-    const key = outcomeKey(a.wod);
-    return {
-      color: OUTCOMES[key].color,
-      label: OUTCOMES[key].short,
-      hollow: (key === 'rxOut'),
-      title: prettyDate(a.date) + ' · ' + OUTCOMES[key].label + ' · ' + (wodResult(a.wod) || '—')
-    };
-  });
-
-  const inTime = attempts.filter((a) => a.wod.finished !== false).length;
-  Chart.strip(host, items, {
-    caption: inTime + ' de ' + attempts.length + ' dentro do tempo'
-  });
-}
-
-function renderOutcomeMatrix(attempts, isAmrap) {
-  const host = $('#wod-matrix');
-  host.innerHTML = '';
-  if (isAmrap || !attempts.length) return;
-
-  const count = { rxIn: [], rxOut: [], scaledIn: [], scaledOut: [] };
-  attempts.forEach((a) => { count[outcomeKey(a.wod)].push(a); });
-
-  // Tempo médio das que acabaram, para a célula dizer mais que uma contagem.
-  const avgTime = (list) => {
-    const done = list.filter((a) => a.wod.timeSec != null && a.wod.finished !== false);
-    if (!done.length) return null;
-    return done.reduce((s, a) => s + a.wod.timeSec, 0) / done.length;
-  };
-  const avgReps = (list) => {
-    const done = list.filter((a) => a.wod.repsDone != null);
-    if (!done.length) return null;
-    return done.reduce((s, a) => s + a.wod.repsDone, 0) / done.length;
-  };
-
-  const table = document.createElement('table');
-  table.className = 'data-table matrix';
-  table.innerHTML =
-    '<thead><tr><th></th><th>Dentro do tempo</th><th>Bateu no cap</th></tr></thead>' +
-    '<tbody>' +
-      '<tr><td>Rx</td>' +
-        matrixCell(count.rxIn, avgTime(count.rxIn), null) +
-        matrixCell(count.rxOut, null, avgReps(count.rxOut)) +
-      '</tr>' +
-      '<tr><td>Scaled</td>' +
-        matrixCell(count.scaledIn, avgTime(count.scaledIn), null) +
-        matrixCell(count.scaledOut, null, avgReps(count.scaledOut)) +
-      '</tr>' +
-    '</tbody>';
-
-  const wrap = document.createElement('div');
-  wrap.className = 'table-wrap';
-  wrap.appendChild(table);
-  host.appendChild(wrap);
-}
-
-function matrixCell(list, avgT, avgR) {
-  if (!list.length) return '<td class="matrix-empty">—</td>';
-  let detail = '';
-  if (avgT != null) detail = '<span class="matrix-sub">' + fmtTime(avgT) + ' médio</span>';
-  else if (avgR != null) detail = '<span class="matrix-sub">' + Math.round(avgR) + ' reps médias</span>';
-  return '<td><b>' + list.length + '</b>' + detail + '</td>';
-}
-
-/* Com tempo limite, a linha de tempos não serve: quem bate no cap fica
- * sempre com o mesmo valor. A intensidade em kcal/min é que mostra como
- * reagiste, e a tira acima já diz se passaste ou não. */
-function renderWodChart(attempts, isAmrap, hasCap) {
-  const host = $('#chart-wod');
-
-  if (isAmrap) {
-    const pts = attempts.filter((a) => a.wod.rounds != null)
-      .map((a) => ({ x: a.date, y: a.wod.rounds, color: OUTCOMES[outcomeKey(a.wod)].color }));
-    Chart.line(host, pts, { format: (v) => v.toFixed(0) + ' rondas', pathColor: 'var(--ink-faint)' });
-    $('#wod-hint').textContent = 'Mais rondas é melhor.';
-    return;
-  }
-
-  if (hasCap) {
-    const pts = attempts
-      .map((a) => ({
-        x: a.date,
-        y: kcalPerMin(a.session),
-        color: OUTCOMES[outcomeKey(a.wod)].color
-      }))
-      .filter((p) => p.y != null);
-
-    if (pts.length) {
-      Chart.line(host, pts, {
-        format: (v) => v.toFixed(1) + ' kcal/min',
-        pathColor: 'var(--ink-faint)'
-      });
-      $('#wod-hint').textContent =
-        'Com tempo limite, o tempo diz pouco: quem bate no cap fica sempre no mesmo ' +
-        'valor. A linha é a intensidade em kcal/min e a cor é o resultado — a tira ' +
-        'acima mostra se passaste dentro do tempo.';
-    } else {
-      host.innerHTML = '<p class="chart-empty">Regista calorias e duração para ver a intensidade.</p>';
-      $('#wod-hint').textContent = 'A tira acima já mostra o histórico de dentro do tempo.';
-    }
-    return;
-  }
-
-  const finished = attempts.filter((a) => a.wod.finished !== false && a.wod.timeSec != null);
-  if (finished.length) {
-    const pts = finished.map((a) => ({
-      x: a.date, y: a.wod.timeSec, color: OUTCOMES[outcomeKey(a.wod)].color
-    }));
-    Chart.line(host, pts, { format: (v) => fmtTime(v), pathColor: 'var(--ink-faint)' });
-    $('#wod-hint').textContent = 'Sem tempo limite definido — menos tempo é melhor.';
-  } else {
-    host.innerHTML = '<p class="chart-empty">Sem resultados registados.</p>';
-    $('#wod-hint').textContent = '';
-  }
-}
-
-function renderWodTable(attempts, tbody) {
-  tbody.innerHTML = '';
-
-  if (!attempts.length) {
-    tbody.innerHTML = '<tr><td colspan="5" class="table-empty">Sem tentativas.</td></tr>';
-    return;
-  }
-
-  attempts.slice().reverse().forEach((a) => {
-    const pct = pctMaxHr(a.session ? a.session.avgHr : null);
-    const kcal = kcalPerMin(a.session);
-    const key = outcomeKey(a.wod);
-    const capped = a.wod.finished === false;
-
-    const tr = document.createElement('tr');
-    tr.className = 'clickable';
-    tr.tabIndex = 0;
-    tr.innerHTML =
-      '<td>' + prettyDate(a.date) + '</td>' +
-      '<td' + (capped ? ' class="capped"' : '') + '>' + escapeHtml(wodResult(a.wod) || '—') + '</td>' +
-      '<td><span class="badge" style="--c:' + OUTCOMES[key].color + '">' +
-        scalingLabel(a.wod) + '</span></td>' +
-      '<td>' + (pct != null ? Math.round(pct) + '%' : '—') + '</td>' +
-      '<td>' + (kcal != null ? kcal.toFixed(1) : '—') + '</td>';
-
-    const detail = buildWodDetail(a);
-    detail.hidden = true;
-
-    const toggle = () => {
-      detail.hidden = !detail.hidden;
-      tr.classList.toggle('is-open', !detail.hidden);
-    };
-    tr.addEventListener('click', toggle);
-    tr.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(); }
-    });
-
-    tbody.appendChild(tr);
-    tbody.appendChild(detail);
-  });
-
-  const withHr = attempts.filter((a) => a.session && a.session.avgHr);
-  if (!hrProfile.maxHr) {
-    $('#wod-intensity-hint').textContent =
-      'Preenche a FC máxima em Definições → Perfil (vais buscá-la ao Garmin) para ' +
-      'a coluna de esforço deixar de estar vazia.';
-  } else if (!withHr.length) {
-    $('#wod-intensity-hint').textContent =
-      'Regista a FC média e as calorias nas métricas da sessão para comparar esforço, não só tempo.';
-  } else {
-    $('#wod-intensity-hint').textContent =
-      '%FCmáx calculado sobre ' + hrProfile.maxHr + ' bpm' +
-      (hrProfile.estimated ? ' (estimado pela idade — mete o valor do Garmin para ser exacto)' : '') +
-      '. As calorias do relógio são estimativas com erro grande: servem para ' +
-      'comparar sessões parecidas entre si, não como valor absoluto.';
-  }
-}
-
-/* Linha de detalhe: o que o treino era, não só o resultado. Sem isto, seis
- * meses depois vês "Chipper · 18:42" e não fazes ideia do que fizeste. */
-function buildWodDetail(a) {
-  const tr = document.createElement('tr');
-  tr.className = 'detail-row';
-
-  const td = document.createElement('td');
-  td.colSpan = 5;
-
-  const box = document.createElement('div');
-  box.className = 'detail-box';
-
-  const moves = movementsText(a.wod);
-  if (moves) {
-    const el = document.createElement('p');
-    el.className = 'detail-moves';
-    el.textContent = moves;
-    box.appendChild(el);
-  }
-
-  if (a.wod.description) {
-    const el = document.createElement('p');
-    el.className = 'detail-desc';
-    el.textContent = a.wod.description;
-    box.appendChild(el);
-  }
-
-  const bits = [];
-  if (a.wod.capMin != null) bits.push('Limite ' + a.wod.capMin + ':00');
-  if (a.session) {
-    if (a.session.durationMin) bits.push(a.session.durationMin + ' min');
-    if (a.session.calories) bits.push(a.session.calories + ' kcal');
-    if (a.session.avgHr) bits.push(a.session.avgHr + ' bpm');
-  }
-  if (bits.length) {
-    const el = document.createElement('p');
-    el.className = 'detail-meta';
-    el.textContent = bits.join(' · ');
-    box.appendChild(el);
-  }
-
-  if (a.session && a.session.notes) {
-    const el = document.createElement('p');
-    el.className = 'detail-notes';
-    el.textContent = a.session.notes;
-    box.appendChild(el);
-  }
-
-  if (!box.children.length) {
-    const el = document.createElement('p');
-    el.className = 'detail-desc';
-    el.textContent = 'Sem descrição nem movimentos registados neste treino.';
-    box.appendChild(el);
-  }
-
-  const open = document.createElement('button');
-  open.type = 'button';
-  open.className = 'btn-secondary detail-open';
-  open.textContent = 'Abrir sessão';
-  open.addEventListener('click', (ev) => {
-    ev.stopPropagation();   // não voltar a fechar o detalhe
-    openEditor(a.wod.sessionId);
-  });
-  box.appendChild(open);
-
-  td.appendChild(box);
-  tr.appendChild(td);
-  return tr;
 }
 
 function fmtTime(sec) {
@@ -3365,8 +2964,6 @@ function bindEvents() {
 
   // Evolução
   $('#ev-exercise').addEventListener('change', renderEvolution);
-  $('#ev-wod').addEventListener('change', renderEvolution);
-  $('#ev-wod-move').addEventListener('change', renderEvolution);
 
   document.querySelectorAll('#lens-picker .seg').forEach((b) => {
     b.addEventListener('click', () => {
@@ -3438,6 +3035,8 @@ function bindEvents() {
   bindPresetEvents();
   bindLibraryEvents();
   bindTimerEvents();
+  bindDashEvents();
+  bindCondEvents();
   bindNutriEvents();
   [['#p-diet-train', 'dietKcalTrain'], ['#p-diet-rest', 'dietKcalRest'],
    ['#p-maint-train', 'maintKcalTrain'], ['#p-maint-rest', 'maintKcalRest']].forEach(([sel, key]) => {
@@ -3508,21 +3107,6 @@ function bindEvents() {
     b.addEventListener('click', () => {
       forecastState.weeks = Number(b.dataset.weeks);
       drawForecast();
-    });
-  });
-  document.querySelectorAll('#wod-group .seg').forEach((b) => {
-    b.addEventListener('click', () => {
-      wodGroupMode = b.dataset.group;
-      $('#ev-wod').value = '';
-      renderEvolution();
-    });
-  });
-  document.querySelectorAll('#wod-int-sort .seg').forEach((b) => {
-    b.addEventListener('click', () => {
-      wodIntSort = b.dataset.sort;
-      document.querySelectorAll('#wod-int-sort .seg').forEach((x) =>
-        x.classList.toggle('is-active', x === b));
-      renderEvolution();
     });
   });
   document.querySelectorAll('#fx-int .seg').forEach((b) => {

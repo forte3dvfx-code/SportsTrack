@@ -292,8 +292,8 @@ function renderHeatmap(host, counts, opts) {
       if (n > 0) {
         const ratio = n / max;
         fill = ratio > 0.66 ? 'var(--load)'
-          : ratio > 0.33 ? 'rgba(92,168,255,0.7)'
-          : 'rgba(92,168,255,0.4)';
+          : ratio > 0.33 ? 'var(--load-mid)'
+          : 'var(--load-soft)';
       }
 
       const rect = svgEl('rect', {
