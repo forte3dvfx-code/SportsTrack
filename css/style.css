@@ -3130,3 +3130,82 @@ html.sheet-lock, html.sheet-lock body { overflow: hidden; }
 :root[data-theme="papel"] .acc[data-accent="lima"] i { background: #5F7F0E; }
 :root[data-theme="papel"] .acc[data-accent="violeta"] i { background: #6C4FE0; }
 .acc.is-active { color: var(--ink); border-color: var(--load); box-shadow: 0 0 0 1px var(--load) inset; }
+
+/* ============================================================
+ * v34 — esforço (RPE), repetir treino, resumo da semana,
+ * objetivos, força relativa, corrida
+ * ============================================================ */
+
+/* RPE 1–10 no editor */
+.rpe-pick { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; margin-top: 6px; }
+.rpe-pick button {
+  min-height: 40px; border-radius: 10px; border: 1px solid var(--line-strong);
+  background: var(--surface-2); color: var(--ink-dim); font: inherit; font-weight: 700; font-size: 14px;
+  font-variant-numeric: tabular-nums; cursor: pointer; padding: 0;
+}
+.rpe-pick button:nth-child(-n+4).is-active { background: color-mix(in srgb, var(--ok) 24%, var(--surface-2)); color: var(--ink); border-color: var(--ok); }
+.rpe-pick button:nth-child(n+5):nth-child(-n+6).is-active { background: color-mix(in srgb, var(--amber) 24%, var(--surface-2)); color: var(--ink); border-color: var(--amber); }
+.rpe-pick button:nth-child(n+7).is-active { background: var(--load); color: var(--on-accent); border-color: var(--load); }
+.rpe-hint { display: block; margin-top: 6px; font-size: 12px; color: var(--ink-dim); }
+
+/* Repetir o último Treino 1 / 2 */
+.quick-repeat { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 0 0 12px; }
+.quick-repeat[hidden] { display: none; }
+.qr-btn {
+  display: flex; align-items: center; gap: 10px; min-width: 0; text-align: left;
+  padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong);
+  background: var(--surface); color: var(--ink); font: inherit; cursor: pointer;
+}
+.qr-btn .dico { flex-shrink: 0; color: var(--load); }
+.qr-btn > span:not(.dico) { min-width: 0; display: flex; flex-direction: column; }
+.qr-btn b { font-size: 13.5px; font-weight: 650; white-space: nowrap; }
+.qr-btn small { font-size: 11.5px; color: var(--ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Força relativa nas linhas de levantamentos */
+.lrow-main span.lrow-rel { white-space: nowrap; color: var(--ink-faint); margin-top: 2px; }
+.lrow-main span.lrow-rel .dchip { display: inline-block; vertical-align: 1px; }
+
+/* Alertas em mosaicos e linhas */
+.dt-alert { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; padding: 8px 10px; border-radius: 10px;
+  font-size: 12px; line-height: 1.45; color: var(--ink);
+  background: color-mix(in srgb, var(--oxide) 14%, transparent); border: 1px solid color-mix(in srgb, var(--oxide) 35%, transparent); }
+.dt-alert .dico { width: 22px; height: 22px; flex-shrink: 0; color: var(--oxide); }
+.dt-alert .dico svg { width: 14px; height: 14px; }
+.dtile.is-warn { border-color: color-mix(in srgb, var(--oxide) 45%, transparent); }
+.crow-main span.crow-flag { display: inline-flex; align-items: center; gap: 4px; margin-top: 3px; padding: 1px 8px 1px 2px;
+  border-radius: 99px; font-size: 11px; color: var(--oxide); background: color-mix(in srgb, var(--oxide) 12%, transparent); }
+.crow-flag .dico { display: inline-grid; width: 18px; height: 18px; background: none; border: 0; color: var(--oxide); }
+.crow-flag .dico svg { width: 12px; height: 12px; }
+.rpe-line { margin-top: 8px; }
+
+/* Resumo da semana */
+.dt-week, .dt-goals { cursor: pointer; }
+.wsum { display: flex; flex-direction: column; gap: 8px; }
+.wsum-row { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: var(--radius-sm);
+  background: var(--surface-2); border: 1px solid var(--line); }
+.wsum-row .dico { flex-shrink: 0; }
+.wsum-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.wsum-t > span { font-size: 14px; font-weight: 650; }
+.wsum-t small { font-size: 12px; line-height: 1.45; color: var(--ink-dim); }
+.wsum-t small .dchip { vertical-align: 1px; }
+.wsum-v { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wsum-v small { font-size: 12px; font-weight: 600; color: var(--ink-dim); margin-left: 2px; }
+.wsum-row.is-good { border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
+.wsum-row.is-good .dico { color: var(--ok); }
+.wsum-row.is-warn { border-color: color-mix(in srgb, var(--oxide) 40%, transparent); }
+.wsum-row.is-warn .dico { color: var(--oxide); }
+.sheet-cta { width: 100%; margin-top: 14px; }
+
+/* Objetivos */
+.goal-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+.dt-goals .goal-row:first-of-type { border-top: 0; }
+.goal-top { display: flex; align-items: baseline; gap: 8px; }
+.goal-top b { font-size: 14px; font-weight: 650; }
+.goal-top > span:not(.dchip) { flex: 1; font-size: 13px; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+.goal-bar { height: 6px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+.goal-bar i { display: block; height: 100%; border-radius: inherit; background: var(--grad, var(--load)); }
+.goal-row small { font-size: 11.5px; color: var(--ink-dim); line-height: 1.45; }
+.goal-item { display: flex; align-items: center; gap: 10px; }
+.goal-item .goal-row { flex: 1; min-width: 0; }
+.goal-form { display: flex; flex-direction: column; gap: 10px; }
+.goal-form select, .goal-form input { width: 100%; }

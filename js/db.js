@@ -459,6 +459,23 @@ async function importAll(payload) {
   const prByEx = {};
   localPrs.forEach((p) => { prByEx[p.exerciseId] = p; });
 
+  // Sessões: fica a versão mais recente (updatedAt). Quando a importada
+  // ganha, as séries e os WODs locais dessa sessão saem antes de entrarem os
+  // importados (os ids mudam a cada gravação, por isso sem isto duplicavam).
+  // Quando a local é mais recente, a sessão importada fica de fora, com as
+  // suas séries e WODs.
+  const [localSessions, localSets, localWods] = await Promise.all([getSessions(), getAllSets(), getAllWods()]);
+  const localSessionById = {};
+  localSessions.forEach((s) => { localSessionById[s.id] = s; });
+  const replaceIds = new Set(), skipIds = new Set();
+  (d.sessions || []).forEach((s) => {
+    if (!s || !s.id || !s.date) return;
+    const mine = localSessionById[s.id];
+    if (mine && (mine.updatedAt || '') > (s.updatedAt || '')) skipIds.add(s.id);
+    else if (mine) replaceIds.add(s.id);
+  });
+  result.skipped = skipIds.size;
+
   await tx(['sessions', 'sets', 'wods', 'exercises', 'bodyMetrics', 'diet', 'prs', 'presets', 'nutri'], 'readwrite', (t) => {
     toInsert.forEach((e) => t.objectStore('exercises').put(e));
     unitUpdates.forEach((u) => {
@@ -468,14 +485,17 @@ async function importAll(payload) {
       }
     });
 
+    localSets.forEach((x) => { if (replaceIds.has(x.sessionId)) t.objectStore('sets').delete(x.id); });
+    localWods.forEach((x) => { if (replaceIds.has(x.sessionId)) t.objectStore('wods').delete(x.id); });
+
     (d.sessions || []).forEach((s) => {
-      if (!s || !s.id || !s.date) return;
+      if (!s || !s.id || !s.date || skipIds.has(s.id)) return;
       t.objectStore('sessions').put(s);
       result.sessions++;
     });
 
     (d.sets || []).forEach((s) => {
-      if (!s || !s.id) return;
+      if (!s || !s.id || skipIds.has(s.sessionId)) return;
       const copy = Object.assign({}, s);
       if (idMap[copy.exerciseId]) copy.exerciseId = idMap[copy.exerciseId];
       t.objectStore('sets').put(copy);
@@ -483,7 +503,7 @@ async function importAll(payload) {
     });
 
     (d.wods || []).forEach((w) => {
-      if (!w || !w.id) return;
+      if (!w || !w.id || skipIds.has(w.sessionId)) return;
       // Os movimentos trazem exerciseId embutido e também têm de ser
       // reapontados, tal como as séries de força. Sem isto, importar um
       // backup num catálogo que já tem os mesmos nomes deixa todos os

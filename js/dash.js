@@ -15,11 +15,11 @@
  * Carregado depois de compare.js e antes de app.js. */
 
 const LIFT_FAMILIES = [
-  { key: 'clean', name: 'Clean', members: ['Squat Clean', 'Clean', 'Power Clean', 'Hang Power Clean',
+  { key: 'clean', name: 'Clean', re: /clean/i, members: ['Squat Clean', 'Clean', 'Power Clean', 'Hang Power Clean',
     'Hang Clean', 'Hang Squat Clean', 'Clean and Jerk', 'Squat Clean and Jerk', 'Power Clean and Jerk'] },
-  { key: 'snatch', name: 'Snatch', members: ['Squat Snatch', 'Snatch', 'Power Snatch', 'Hang Power Snatch',
+  { key: 'snatch', name: 'Snatch', re: /snatch/i, members: ['Squat Snatch', 'Snatch', 'Power Snatch', 'Hang Power Snatch',
     'Hang Snatch', 'Hang Squat Snatch'] },
-  { key: 'jerk', name: 'Jerk', members: ['Split Jerk', 'Push Jerk', 'Jerk', 'Clean and Jerk',
+  { key: 'jerk', name: 'Jerk', re: /jerk/i, members: ['Split Jerk', 'Push Jerk', 'Jerk', 'Clean and Jerk',
     'Squat Clean and Jerk', 'Power Clean and Jerk'] }
 ];
 const SOLO_LIFTS = ['Back Squat', 'Front Squat', 'Deadlift', 'Bench Press', 'Strict Press', 'Push Press', 'Overhead Squat'];
@@ -142,8 +142,25 @@ async function weightStats(body) {
     // Sem objectivo, assume-se perda (o modo do plano é perda por omissão).
     good: goalN != null && goalN > now.avg ? 'up' : 'down',
     rate: w4 ? (now.avg - w4.avg) / 4 : null,
-    count: ws.length
+    count: ws.length,
+    fastLoss: fastLossOf(body, goalN, now.avg)
   };
+}
+
+/* Perda rápida demais: duas semanas seguidas a descer mais de 1% do peso por
+ * semana (médias semanais). Acima disso perde-se músculo e força com mais
+ * facilidade. Só conta quando o objectivo é perder peso. */
+function fastLossOf(body, goal, nowAvg) {
+  if (goal != null && goal > nowAvg) return null;
+  const w = weeklyWeightAverages(body).filter((x) => x.n >= 2);
+  if (w.length < 3) return null;
+  const [a, b, c] = w.slice(-3);
+  const d1 = (a.avg - b.avg) / a.avg * 100, d2 = (b.avg - c.avg) / b.avg * 100;
+  if (d1 > 1 && d2 > 1) {
+    return 'A descer depressa: ' + kgTxt(d1, 1) + '% e ' + kgTxt(d2, 1) + '% nas últimas duas semanas. ' +
+      'Acima de 1% por semana arriscas perder força; vê a força por kg na Força.';
+  }
+  return null;
 }
 
 /* "2026-S49" → "Semana de 30 nov" (a segunda-feira dessa semana). */
@@ -188,7 +205,8 @@ function weightTileHtml(st) {
     label: 'Peso · média de 7 dias',
     sub: 'Última pesagem ' + kgTxt(st.last.weightKg, 1) + ' kg, ' + prettyDate(st.last.date).toLowerCase() + rate,
     foot: '<div class="wcomp">' + comp + '</div><div class="dt-sub dt-goal">' + escapeHtml(goalTxt) +
-      (st.first && st.count > 7 ? ' · desde o início ' + deltaChip(st.now.avg - st.first.avg, 'kg', st.good) : '') + '</div>'
+      (st.first && st.count > 7 ? ' · desde o início ' + deltaChip(st.now.avg - st.first.avg, 'kg', st.good) : '') + '</div>' +
+      (st.fastLoss ? '<div class="dt-alert">' + dIcon('bolt') + '<span>' + st.fastLoss + '</span></div>' : '')
   });
 }
 
@@ -225,8 +243,55 @@ function idsByNames(names) {
   return out;
 }
 
+/* Família de um movimento: os nomes da lista, mais qualquer movimento de
+ * barra novo cujo nome tenha "clean", "snatch" ou "jerk". Os de halteres ou
+ * kettlebell (Dumbbell Snatch…) ficam de fora: outra escala de peso. */
+function inFamily(f, e) {
+  if (!e) return false;
+  const n = e.name.toLowerCase();
+  if (f.members.some((m) => m.toLowerCase() === n)) return true;
+  return e.category === 'barbell' && f.re.test(n) && !/dumbbell|kettlebell|\bdb\b|\bkb\b/i.test(n);
+}
+
+function familyIds(f) {
+  return exercises.filter((e) => inFamily(f, e)).map((e) => e.id);
+}
+
+/* A primeira família a que o movimento pertence (o Clean and Jerk fica no Clean). */
+function liftFamilyOf(exId) {
+  const e = exercisesById[exId];
+  return LIFT_FAMILIES.find((f) => inFamily(f, e)) || null;
+}
+
+/* ---------- Força relativa: kg levantados por kg de corpo ---------- */
+
+/* Pesagens usadas para dividir; definidas por quem desenha (Resumo, Força, Corpo). */
+let relWeights = [];
+
+function setRelWeights(body) { relWeights = weightSeries(body || []); }
+
+/* Peso corporal num dia: média de 7 dias; sem pesagens nesses dias, a mais
+ * próxima antes; sem nenhuma antes, a primeira de todas. */
+function bodyweightAt(dateISO) {
+  const ws = relWeights;
+  if (!ws.length) return null;
+  if (!dateISO) return weightAvgAt(ws, addDaysISO(ws[0].date, 6)).avg;   // RM sem data: o início
+  const a = weightAvgAt(ws, dateISO);
+  if (a) return a.avg;
+  const before = ws.filter((w) => w.date <= dateISO);
+  return (before.length ? before[before.length - 1] : ws[0]).weightKg;
+}
+
+function relOf(e) {
+  const bw = e ? bodyweightAt(e.date) : null;
+  return bw ? e.kg / bw : null;
+}
+
 function liftStats(names, byEx) {
-  const ids = idsByNames(names);
+  return liftStatsIds(idsByNames(names), byEx);
+}
+
+function liftStatsIds(ids, byEx) {
   const all = [];
   const perVar = [];
   ids.forEach((id) => {
@@ -242,7 +307,28 @@ function liftStats(names, byEx) {
   const before = bestOf(all.filter((e) => !e.date || e.date <= cutoff));
   const recent = bestOf(all.filter((e) => e.date && e.date > cutoff));
   perVar.sort((a, b) => b.best.kg - a.best.kg);
-  return { best, before, recent, perVar };
+  // Por kg de corpo: a perder peso, manter a carga já é ficar mais forte.
+  const rel = relOf(best), relBefore = relOf(before);
+  return { best, before, recent, perVar, rel, relBefore };
+}
+
+function relTxt(st) {
+  if (st.rel == null) return '';
+  const pct = st.relBefore ? (st.rel / st.relBefore - 1) * 100 : null;
+  return '<span class="lrow-rel">' + kgTxt(st.rel, 2) + '× o peso' +
+    (pct != null ? ' · ' + deltaChip(pct, '%', 'up', 0) + ' por kg' : '') + '</span>';
+}
+
+/* Média da variação da força por kg de corpo (famílias e levantamentos com
+ * valor de há 3 meses), para o Corpo e o resumo da semana. */
+function relStrengthSummary(allSets, dateBySession) {
+  const byEx = liftEntries(allSets, dateBySession);
+  const list = [];
+  LIFT_FAMILIES.forEach((f) => { const st = liftStatsIds(familyIds(f), byEx); if (st) list.push([f.name, st]); });
+  SOLO_LIFTS.forEach((n) => { const st = liftStats([n], byEx); if (st) list.push([n, st]); });
+  const changes = list.filter(([, st]) => st.rel != null && st.relBefore).map(([n, st]) => ({ name: n, pct: (st.rel / st.relBefore - 1) * 100 }));
+  if (!changes.length) return null;
+  return { avg: changes.reduce((a, c) => a + c.pct, 0) / changes.length, changes };
 }
 
 function liftBestTxt(e) {
@@ -260,7 +346,7 @@ function liftRowHtml(name, st, detail) {
     ? exerciseName(st.best.ex) + ' · ' : '';
   const when = st.best.date ? prettyDate(st.best.date).toLowerCase() : 'RM de sempre';
   let html = '<div class="lrow">' +
-    '<div class="lrow-main"><b>' + escapeHtml(name) + '</b><span>' + escapeHtml(varTxt + when) + '</span></div>' +
+    '<div class="lrow-main"><b>' + escapeHtml(name) + '</b><span>' + escapeHtml(varTxt + when) + '</span>' + relTxt(st) + '</div>' +
     '<div class="lrow-val"><span class="lrow-kg">' + liftBestTxt(st.best) + '</span>' + liftDeltaTxt(st) + '</div>' +
     '</div>';
   if (detail && st.perVar.length > 1) {
@@ -276,7 +362,7 @@ function liftsPanelHtml(allSets, dateBySession, detail) {
   const byEx = liftEntries(allSets, dateBySession);
   const rows = [];
   LIFT_FAMILIES.forEach((f) => {
-    const st = liftStats(f.members, byEx);
+    const st = liftStatsIds(familyIds(f), byEx);
     if (st) rows.push(liftRowHtml(f.name, st, detail));
   });
   SOLO_LIFTS.forEach((n) => {
@@ -347,12 +433,15 @@ async function renderDashResumo(sessions, allSets, body) {
   const hr = hrs.length ? Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length) : null;
 
   const wst = await weightStats(body);
+  setRelWeights(body);
   const dateBySession = {};
   sessions.forEach((s) => { dateBySession[s.id] = s.date; });
   const lifts = liftsPanelHtml(allSets, dateBySession, false);
+  const goalsHtml = await goalsTileHtml(wst, liftEntries(allSets, dateBySession));
 
   host.innerHTML =
     '<div class="dgrid">' +
+      weekTileHtml(sessions) +
       tile({ cls: 'dt-ring', lens: 'sessoes',
         top: miniRing(target ? n / target : 0, n + '/' + target),
         label: 'Esta semana',
@@ -362,8 +451,9 @@ async function renderDashResumo(sessions, allSets, body) {
         label: 'Plano alimentar',
         sub: dietMarked ? 'dias cumpridos esta semana' : 'nenhum dia marcado' }) +
       weightTileHtml(wst) +
+      goalsHtml +
       tile({ wide: true, cls: 'dt-cal', lens: 'sessoes', icon: 'calendar', top: dotCalendarHtml(sessions),
-        label: 'Dias de treino', sub: 'Ponto cheio = treinaste; com anel = dois treinos; laranja = hoje.' }) +
+        label: 'Dias de treino', sub: 'Ponto cheio = treinaste; com anel = dois treinos; a cor marca hoje.' }) +
       tile({ icon: 'clock', value: mins ? String(mins) : '0', unit: 'min', label: 'Minutos esta semana',
         sub: 'média ' + Math.round(avgPrev('durationMin')) + ' nas 4 anteriores ' +
           deltaChip(mins - avgPrev('durationMin'), '', 'up', 0) }) +
@@ -379,9 +469,10 @@ async function renderDashResumo(sessions, allSets, body) {
 
 /* ---------- Lente Força ---------- */
 
-function renderDashForca(allSets, dateBySession) {
+async function renderDashForca(allSets, dateBySession) {
   const host = $('#dash-forca');
   if (!host) return;
+  setRelWeights(await DB.getBodyMetrics());
   const rows = liftsPanelHtml(allSets, dateBySession, true);
   host.innerHTML = rows.length
     ? '<div class="dtile is-wide dt-lifts"><div class="dt-head">' + dIcon('dumbbell') + '<span class="dt-label">Os teus levantamentos</span>' +
@@ -413,7 +504,30 @@ async function renderDashCorpo(body) {
       '<p class="hint">Com uma só pesagem na semana, essa semana vale menos: pesa-te 3 ou mais vezes, ' +
       'à mesma hora, para a média ser fiável.</p></div>';
   }
-  host.innerHTML = '<div class="dgrid">' + weightTileHtml(st) + '</div>' + list;
+  host.innerHTML = '<div class="dgrid">' + weightTileHtml(st) + (await relStrengthTileHtml(body, st)) + '</div>' + list;
+}
+
+/* Força por kg de corpo contra o peso perdido: a prova de que a perda de
+ * peso não está a custar força. */
+async function relStrengthTileHtml(body, wst) {
+  const [sessions, allSets] = await Promise.all([DB.getSessions(), DB.getAllSets()]);
+  const dateBySession = {};
+  sessions.forEach((s) => { dateBySession[s.id] = s.date; });
+  setRelWeights(body);
+  const sum = relStrengthSummary(allSets, dateBySession);
+  if (!sum) return '';
+  const back = wst ? wst.w12 || wst.first : null;
+  const lost = wst && back ? wst.now.avg - back.avg : null;
+  const falling = sum.avg < -3;
+  return tile({
+    wide: true, icon: 'dumbbell', lens: 'forca', cls: falling ? 'is-warn' : '',
+    value: (sum.avg > 0 ? '+' : sum.avg < 0 ? '−' : '') + kgTxt(Math.abs(sum.avg), 0), unit: '% por kg',
+    label: 'Força relativa · há 3 meses',
+    sub: (lost != null ? 'Peso ' + (lost < 0 ? '−' : '+') + kgTxt(Math.abs(lost), 1) + ' kg em 12 semanas · ' : '') +
+      'média de ' + sum.changes.length + (sum.changes.length === 1 ? ' levantamento' : ' levantamentos') + ': ' +
+      sum.changes.map((c) => escapeHtml(c.name) + ' ' + (c.pct >= 0 ? '+' : '−') + kgTxt(Math.abs(c.pct), 0) + '%').join(', ') +
+      (falling ? '. A força por kg está a cair: abranda a perda de peso ou sobe a proteína.' : '.')
+  });
 }
 
 /* ---------- Lente Sessões: últimas 4 semanas contra as 4 anteriores ---------- */
@@ -437,6 +551,8 @@ function renderDashSessoes(sessions) {
     mk('Minutos', sum(cur, 'durationMin'), sum(prev, 'durationMin'), 'min', 0, 'clock') +
     mk('Calorias', sum(cur, 'calories'), sum(prev, 'calories'), 'kcal', 0, 'flame') +
     mk('Carga (TRIMP)', t(cur), t(prev), 'pts', 0, 'pulse') +
+    mk('Carga pelo esforço', sum(cur, sessionSrpe), sum(prev, sessionSrpe), 'pts', 0, 'bolt') +
+    rpeAvgTile(cur, prev) +
     '</div>';
 }
 

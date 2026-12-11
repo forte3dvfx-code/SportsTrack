@@ -41,6 +41,7 @@
       <button class="btn-secondary" id="btn-banner-backup">Exportar</button>
     </div>
 
+    <div id="quick-repeat" class="quick-repeat"></div>
     <div id="week-strip" class="week-strip"></div>
     <div class="panel week-progress">
       <div class="wp-top"><span>Treino 1 · CrossFit</span><b id="wp-count"></b></div>
@@ -526,6 +527,18 @@
     </section>
 
     <section class="panel">
+      <h2>Atividades do Garmin</h2>
+      <p class="hint">No Garmin Connect (no computador): Atividades → Todas as atividades → Exportar CSV.
+      Abre aqui esse ficheiro: a duração, as calorias e a FC média completam as sessões do mesmo dia,
+      e as atividades sem sessão passam a sessões novas (as corridas com a distância e o tempo).
+      O ficheiro é lido só no telemóvel; nada é enviado.</p>
+      <div class="btn-stack">
+        <button class="btn-secondary" id="btn-import-garmin">Importar CSV do Garmin</button>
+        <input type="file" id="file-garmin" accept=".csv,text/csv,text/plain" hidden>
+      </div>
+    </section>
+
+    <section class="panel">
       <h2>Google Drive</h2>
       <p class="stat" id="drive-status">A verificar…</p>
       <div class="btn-stack">
@@ -744,6 +757,17 @@
               <span class="label">FC média <em>bpm</em></span>
               <input type="number" id="f-avghr" inputmode="numeric" min="0" step="1" placeholder="—">
             </label>
+          </div>
+          <div class="field">
+            <span class="label">Quão duro foi? <em>esforço 1–10</em></span>
+            <div class="rpe-pick" id="f-rpe" role="radiogroup" aria-label="Esforço percebido de 1 a 10">
+              <button type="button" data-rpe="1">1</button><button type="button" data-rpe="2">2</button>
+              <button type="button" data-rpe="3">3</button><button type="button" data-rpe="4">4</button>
+              <button type="button" data-rpe="5">5</button><button type="button" data-rpe="6">6</button>
+              <button type="button" data-rpe="7">7</button><button type="button" data-rpe="8">8</button>
+              <button type="button" data-rpe="9">9</button><button type="button" data-rpe="10">10</button>
+            </div>
+            <span class="rpe-hint" id="f-rpe-hint">1–4 leve · 5–6 moderado · 7–8 duro · 9–10 máximo</span>
           </div>
         </div>
       </details>
@@ -1134,6 +1158,7 @@
 <script src="js/timer.js"></script>
 <script src="js/dash.js"></script>
 <script src="js/cond.js"></script>
+<script src="js/progress.js"></script>
 <script src="js/nutri.js"></script>
 <script src="js/app.js"></script>
 </body>

@@ -98,8 +98,9 @@ function openSheet(o) {
   bodyHost.innerHTML = '';
   const moved = [];
   (o.nodes || []).forEach((node) => {
-    const mark = document.createComment('sheet');
-    node.parentNode.insertBefore(mark, node);
+    // Conteúdo gerado na hora (sem pai) só se mostra; o resto volta ao sítio.
+    const mark = node.parentNode ? document.createComment('sheet') : null;
+    if (mark) node.parentNode.insertBefore(mark, node);
     moved.push({ node, mark, wasHidden: node.hidden });
     if (node.classList.contains('xc-body')) node.hidden = false;   // o resto mantém o que a app escondeu
     bodyHost.appendChild(node);
@@ -124,7 +125,8 @@ function closeSheet(immediate) {
     st.moved.forEach(({ node, mark, wasHidden }) => {
       // Se a página foi redesenhada entretanto, o marcador já não existe: o nó
       // antigo deixa de ser preciso.
-      if (mark.parentNode) { mark.parentNode.insertBefore(node, mark); mark.remove(); }
+      if (mark && mark.parentNode) { mark.parentNode.insertBefore(node, mark); mark.remove(); }
+      else if (!mark) node.remove();
       node.hidden = wasHidden;
     });
   };
@@ -199,6 +201,9 @@ function bindSheetDrag() {
 const HYROX_STATION = /ski ?erg|sled|burpee broad|sandbag|farmers? carry|^row|wall ball/i;
 
 function condKind(session, wods) {
+  // Corrida: o WOD só tem Run (5 km, treino de corrida). Fica à parte do CrossFit.
+  const moves = [].concat.apply([], wods.map((w) => w.movements || [])).filter((m) => m.exerciseId);
+  if (moves.length && moves.every((m) => /^run/i.test(exerciseName(m.exerciseId) || ''))) return 'corrida';
   if (/hyrox/i.test(session.notes || '') || wods.some((w) => /hyrox/i.test(w.name || ''))) return 'hyrox';
   // Sem o nome: corrida mais pelo menos três estações típicas.
   let run = false;
@@ -211,7 +216,7 @@ function condKind(session, wods) {
   return run && st.size >= 3 ? 'hyrox' : 'wod';
 }
 
-const KIND_LABEL = { wod: 'WOD', hyrox: 'HYROX' };
+const KIND_LABEL = { wod: 'WOD', hyrox: 'HYROX', corrida: 'Corrida' };
 
 /* ---------- Intensidade: FC, calorias e tempo ---------- */
 
@@ -272,11 +277,12 @@ function condRows(sessions, allWods, allSets) {
       kcalMin: kcalPerMin(s),
       pct: pctMaxHr(s.avgHr),
       name: (wods[0] && wods[0].name) || (wods.length ? 'WOD' : 'Sessão sem WOD'),
-      mixed: hasSets.has(s.id)
+      mixed: hasSets.has(s.id),
+      rpe: s.rpe || null
     });
   });
   // O topo das calorias por minuto é por família: HYROX e WOD gastam diferente.
-  ['wod', 'hyrox'].forEach((k) => {
+  ['wod', 'hyrox', 'corrida'].forEach((k) => {
     const top = percentile(rows.filter((r) => r.kind === k && r.kcalMin != null).map((r) => r.kcalMin), 0.9);
     rows.filter((r) => r.kind === k).forEach((r) => {
       r.idx = intensityIndex(r, top);
@@ -295,12 +301,13 @@ function condRowHtml(r) {
   const meta = [
     r.dur ? Math.round(r.dur) + ' min' : null,
     r.kcalMin ? dec(r.kcalMin) + ' kcal/min' : null,
-    r.pct ? Math.round(r.pct) + '% FCmáx' : null
+    r.pct ? Math.round(r.pct) + '% FCmáx' : null,
+    r.rpe ? 'RPE ' + r.rpe : null
   ].filter(Boolean).join(' · ');
   return '<div class="crow">' +
     '<div class="crow-main"><b>' + escapeHtml(r.name) + '</b>' +
       '<span>' + prettyDate(r.s.date).toLowerCase() + ' · <em class="slot-tag slot-' + sessionSlot(r.s) + '">T' + sessionSlot(r.s) + '</em>' +
-      (meta ? ' · ' + meta : '') + (r.mixed ? ' · inclui força' : '') + '</span></div>' +
+      (meta ? ' · ' + meta : '') + (r.mixed ? ' · inclui força' : '') + '</span>' + rpeMismatchHtml(r) + '</div>' +
     '<div class="crow-val"><span class="crow-idx">' + (r.idx != null ? r.idx : '—') + '</span>' + levelChip(r.lv) + '</div>' +
   '</div>';
 }
@@ -333,7 +340,7 @@ function kindCardHtml(kind, rows) {
       stat('Duração', A(cur, (r) => r.dur), A(prev, (r) => r.dur), 'min', 0, null) +
       stat('kcal/min', A(cur, (r) => r.kcalMin), A(prev, (r) => r.kcalMin), '', 1, 'up') +
       stat('FC média', A(cur, (r) => r.pct), A(prev, (r) => r.pct), '%', 0, 'up') +
-    '</div>' + levelBar(cur);
+    '</div>' + levelBar(cur) + rpeLineHtml(cur, prev);
   const recent = rows.slice(0, 15);
   const body =
     '<div class="xc-chart" data-chart-host></div>' +
@@ -352,16 +359,25 @@ function kindCardHtml(kind, rows) {
 
 /* ---------- Movimento a movimento ---------- */
 
+/* As variações de uma família (Squat Clean, Power Clean, Hang…) juntam-se
+ * num só cartão: o peso máximo é o mais alto de todas, e cada registo diz de
+ * que variação veio. Movimentos sem família (Pull-up, Strict Pull-up…) ficam
+ * cada um no seu cartão: são diferentes. */
 function moveEntries(rows) {
   const by = {};
-  rows.forEach((r) => r.wods.forEach((w) => (w.movements || []).forEach((m) => {
-    if (!m.exerciseId) return;
-    (by[m.exerciseId] = by[m.exerciseId] || []).push({
-      date: r.s.date, slot: sessionSlot(r.s), kind: r.kind, wod: w.name || 'WOD',
-      total: movementTotal(w, m), kg: m.weightKg != null ? Number(m.weightKg) : null,
-      idx: r.idx, lv: r.lv
-    });
-  })));
+  rows.forEach((r) => {
+    if (r.kind === 'corrida') return;   // as corridas têm o seu cartão
+    r.wods.forEach((w) => (w.movements || []).forEach((m) => {
+      if (!m.exerciseId) return;
+      const fam = liftFamilyOf(m.exerciseId);
+      const key = fam ? 'fam-' + fam.key : m.exerciseId;
+      (by[key] = by[key] || []).push({
+        ex: m.exerciseId, date: r.s.date, slot: sessionSlot(r.s), kind: r.kind, wod: w.name || 'WOD',
+        total: movementTotal(w, m), kg: m.weightKg != null ? Number(m.weightKg) : null,
+        idx: r.idx, lv: r.lv
+      });
+    }));
+  });
   return by;
 }
 
@@ -370,14 +386,18 @@ function qtyTxt(total, unit) {
   return Math.round(total).toLocaleString('pt-PT') + (unit === 'reps' ? ' reps' : ' ' + UNITS[unit]);
 }
 
-/* Prescrição = repetições (ou metros, calorias) + peso. Só tentativas com a
- * mesma prescrição se comparam entre si: aí, o que muda é o esforço que custou. */
-function moveCardHtml(id, list) {
-  const unit = exerciseUnit(id);
+/* Prescrição = variação + repetições (ou metros, calorias) + peso. Só
+ * tentativas com a mesma prescrição se comparam entre si: aí, o que muda é o
+ * esforço que custou. */
+function moveCardHtml(key, list) {
+  const fam = key.indexOf('fam-') === 0 ? LIFT_FAMILIES.find((f) => 'fam-' + f.key === key) : null;
+  const unit = exerciseUnit(list[0].ex);
   list.sort((a, b) => b.date.localeCompare(a.date));
   const last = list[0];
-  const kgs = list.map((e) => e.kg).filter((v) => v != null);
-  const topKg = kgs.length ? Math.max.apply(null, kgs) : null;
+  const withKg = list.filter((e) => e.kg != null);
+  const top = withKg.length ? withKg.reduce((b, e) => (e.kg > b.kg ? e : b)) : null;
+  // Numa família, a nota diz sempre a variação.
+  const varOf = (e) => (fam ? exerciseName(e.ex) + ' · ' : '');
 
   const today = todayISO();
   const a0 = addDaysISO(today, -27), b0 = addDaysISO(today, -55), b1 = addDaysISO(today, -28);
@@ -386,7 +406,7 @@ function moveCardHtml(id, list) {
 
   const groups = {};
   list.forEach((e) => {
-    const k = (e.total != null ? Math.round(e.total) : 'max') + '|' + (e.kg != null ? e.kg : '');
+    const k = e.ex + '|' + (e.total != null ? Math.round(e.total) : 'max') + '|' + (e.kg != null ? e.kg : '');
     (groups[k] = groups[k] || []).push(e);
   });
   const repeated = Object.keys(groups).filter((k) => groups[k].length > 1)
@@ -403,7 +423,7 @@ function moveCardHtml(id, list) {
     const before = g.length >= 4 ? avgIdx(g.slice(n, 2 * n)) : g[g.length - 1].idx;
     const d = now != null && before != null ? now - before : null;
     const txt = (v) => v != null ? Math.round(v) : '—';
-    return '<div class="pgroup"><div class="pg-head"><b>' + presc(g[0]) + '</b><span>' + g.length + '× · índice ' +
+    return '<div class="pgroup"><div class="pg-head"><b>' + escapeHtml(varOf(g[0])) + presc(g[0]) + '</b><span>' + g.length + '× · índice ' +
       txt(before) + ' → ' + txt(now) + ' ' +
       // Mesma prescrição com índice mais baixo = custou menos = estás melhor.
       deltaChip(d, '', 'down', 0) + '</span></div>' +
@@ -413,25 +433,38 @@ function moveCardHtml(id, list) {
     '</div>';
   }).join('');
 
+  // Numa família, o melhor de cada variação (com a data), como na Força.
+  let perVar = '';
+  if (fam) {
+    const best = {};
+    withKg.forEach((e) => { if (!best[e.ex] || e.kg > best[e.ex].kg) best[e.ex] = e; });
+    const ids = Object.keys(best).sort((a, b) => best[b].kg - best[a].kg);
+    if (ids.length) {
+      perVar = '<p class="xc-cap">Melhor de cada variação</p><div class="lvars">' + ids.map((id) =>
+        '<div class="lvar"><span>' + escapeHtml(exerciseName(id)) + '</span><span>' + kgTxt(best[id].kg, best[id].kg % 1 ? 1 : 0) +
+        ' kg <em>' + prettyDate(best[id].date).toLowerCase() + '</em></span></div>').join('') + '</div>';
+    }
+  }
+
   const hist = list.slice(0, 12).map((e) =>
     '<div class="pg-row"><span>' + prettyDate(e.date).toLowerCase() + ' · ' + KIND_LABEL[e.kind] + ' T' + e.slot + ' · ' + escapeHtml(e.wod) + '</span>' +
-    '<span><b>' + presc(e) + '</b></span></div>').join('');
+    '<span><b>' + escapeHtml(varOf(e)) + presc(e) + '</b></span></div>').join('');
 
-  const body =
+  const body = perVar +
     (same
       ? '<p class="xc-cap">Mesma prescrição repetida</p>' + same +
-        '<p class="hint">Mesmas repetições e mesmo peso: se o índice de intensidade da sessão desce, o treino custou-te menos. ' +
+        '<p class="hint">Mesma variação, mesmas repetições e mesmo peso: se o índice de intensidade da sessão desce, o treino custou-te menos. ' +
         'Com 4 ou mais vezes compara a média das últimas 3 com as 3 de antes.</p>'
-      : '<p class="hint">Ainda não repetiste a mesma prescrição (repetições e peso). Quando repetires, aparece aqui lado a lado.</p>') +
+      : '<p class="hint">Ainda não repetiste a mesma prescrição (variação, repetições e peso). Quando repetires, aparece aqui lado a lado.</p>') +
     '<p class="xc-cap">Histórico</p>' + hist;
 
   return xcard({
-    id: 'mv-' + id, cls: 'xc-move', icon: unit === 'reps' ? 'dumbbell' : 'repeat',
-    title: escapeHtml(exerciseName(id)),
-    meta: list.length + '× · último ' + presc(last).toLowerCase(),
-    value: topKg != null ? kgTxt(topKg, topKg % 1 ? 1 : 0) : (vNow ? Math.round(vNow).toLocaleString('pt-PT') : '—'),
-    unit: topKg != null ? 'kg máx' : (unit === 'reps' ? 'reps' : UNITS[unit]) + ' 4 sem',
-    chip: topKg != null ? '' : deltaChip(vNow && vPrev ? vNow - vPrev : null, '', 'up', 0),
+    id: 'mv-' + key, cls: 'xc-move', icon: unit === 'reps' ? 'dumbbell' : 'repeat',
+    title: escapeHtml(fam ? fam.name : exerciseName(key)),
+    meta: (top && fam ? 'máx em ' + exerciseName(top.ex) + ' · ' : '') + list.length + '× · último ' + varOf(last) + presc(last).toLowerCase(),
+    value: top ? kgTxt(top.kg, top.kg % 1 ? 1 : 0) : (vNow ? Math.round(vNow).toLocaleString('pt-PT') : '—'),
+    unit: top ? 'kg máx' : (unit === 'reps' ? 'reps' : UNITS[unit]) + ' 4 sem',
+    chip: top ? '' : deltaChip(vNow && vPrev ? vNow - vPrev : null, '', 'up', 0),
     // Aqui 0 é mesmo zero (não fizeste), não "máx".
     summary: '<div class="cmini">Volume 4 semanas: <b>' + qtyTxt(vNow, unit) + '</b> · antes ' + qtyTxt(vPrev, unit) + ' ' +
       deltaChip(vNow || vPrev ? vNow - vPrev : null, '', 'up', 0) + '</div>',
@@ -454,7 +487,7 @@ function renderCondLens(sessions, allWods, allSets) {
     return;
   }
 
-  const kinds = ['wod', 'hyrox'].filter((k) => rows.some((r) => r.kind === k));
+  const kinds = ['wod', 'hyrox'].filter((k) => rows.some((r) => r.kind === k));   // a corrida vem depois
   let html = '<p class="dash-caption">Últimas 4 semanas contra as 4 anteriores · intensidade pela FC, calorias e tempo · toca num cartão para abrir</p>';
   kinds.forEach((k) => {
     const kr = rows.filter((r) => r.kind === k);
@@ -463,9 +496,14 @@ function renderCondLens(sessions, allWods, allSets) {
     html += kindCardHtml(k, kr);
   });
 
+  // Corrida à parte: foge ao CrossFit; compara-se pelo ritmo e pelo 5 km.
+  const runs = rows.filter((r) => r.kind === 'corrida');
+  if (runs.length) html += runCardHtml(runs);
+
   const moves = moveEntries(rows);
+  const label = (k) => (k.indexOf('fam-') === 0 ? k.slice(4) : exerciseName(k) || '');
   const ids = Object.keys(moves).sort((a, b) => moves[b].length - moves[a].length ||
-    exerciseName(a).localeCompare(exerciseName(b), 'en'));
+    label(a).localeCompare(label(b), 'en'));
   html += '<h2 class="section-title">Movimento a movimento</h2>';
   html += ids.length
     ? ids.map((id) => moveCardHtml(id, moves[id])).join('')
@@ -474,7 +512,8 @@ function renderCondLens(sessions, allWods, allSets) {
   html += '<p class="hint cond-note">Índice de intensidade (0–100): 50% FC média em % da máxima, 30% calorias por minuto ' +
     '(comparadas com o teu topo nessa família) e 20% duração. Leve &lt; 45, moderada 45–59, dura 60–74, máxima ≥ 75. ' +
     'HYROX: o nome ou as notas dizem "Hyrox", ou há corrida mais três estações (sled, ski, wall ball…). ' +
-    'O resto é WOD. A FC e as calorias são da sessão inteira, por isso incluem a força quando a houve.' +
+    'Só corrida é Corrida (ritmo e 5 km). O resto é WOD. A FC e as calorias são da sessão inteira, por isso incluem a força quando a houve. ' +
+    'RPE = o esforço que marcaste (1–10): quando discorda muito do relógio, a linha avisa.' +
     (hrProfile.maxHr ? '' : ' Preenche a FC máxima em Definições para o índice usar a FC.') + '</p>';
 
   host.innerHTML = html;
@@ -485,9 +524,10 @@ function renderCondLens(sessions, allWods, allSets) {
 
 function drawXcardChart(card, root) {
   const h = (root || card).querySelector('[data-chart-host]');
-  const pts = condCache && condCache[card.dataset.x];
+  const c = condCache && condCache[card.dataset.x];
+  const pts = c && (Array.isArray(c) ? c : c.pts);
   if (!h || !pts) return;
-  Chart.line(h, pts, { format: (v) => Math.round(v) + '/100' });
+  Chart.line(h, pts, { format: (c && c.format) || ((v) => Math.round(v) + '/100') });
 }
 
 function bindCondEvents() {

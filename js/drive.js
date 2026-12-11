@@ -150,6 +150,33 @@ async function findBackupFile(folderId) {
 
 /* Envia a base de dados inteira. Substitui sempre o mesmo ficheiro —
  * histórico de versões daria uma pasta cheia de lixo ao fim de um ano. */
+/* Antes de escrever por cima, guarda uma cópia do ficheiro do Drive, no
+ * máximo uma por dia, e mantém só as 2 mais recentes. Assim um backup feito
+ * com dados estragados não leva consigo a única cópia boa. Uma falha aqui
+ * não impede o backup. */
+const DRIVE_PREV_PREFIX = 'treino-backup-anterior-';
+const DRIVE_PREV_KEEP = 2;
+
+async function keepPreviousCopy(folderId, fileId) {
+  try {
+    const today = todayISO();
+    if ((await DB.getSetting('drivePrevCopyDate', '')) === today) return;
+    await driveFetch('https://www.googleapis.com/drive/v3/files/' + fileId + '/copy?fields=id', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: DRIVE_PREV_PREFIX + today + '.json', parents: [folderId] })
+    });
+    await DB.setSetting('drivePrevCopyDate', today);
+    const q = encodeURIComponent("name contains '" + DRIVE_PREV_PREFIX + "' and '" + folderId + "' in parents and trashed=false");
+    const resp = await driveFetch('https://www.googleapis.com/drive/v3/files?q=' + q + '&fields=files(id,name)&orderBy=name desc');
+    const files = ((await resp.json()).files || []).filter((f) => f.name.indexOf(DRIVE_PREV_PREFIX) === 0);
+    for (const f of files.slice(DRIVE_PREV_KEEP)) {
+      await driveFetch('https://www.googleapis.com/drive/v3/files/' + f.id, { method: 'DELETE' });
+    }
+  } catch (e) {
+    console.warn('Cópia anterior no Drive falhou:', e.message);
+  }
+}
+
 async function driveBackup() {
   const payload = await DB.exportAll();
   const body = JSON.stringify(payload, null, 2);
@@ -158,6 +185,7 @@ async function driveBackup() {
   const fileId = await findBackupFile(folderId);
 
   if (fileId) {
+    await keepPreviousCopy(folderId, fileId);
     await driveFetch(
       'https://www.googleapis.com/upload/drive/v3/files/' + fileId + '?uploadType=media',
       { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: body }

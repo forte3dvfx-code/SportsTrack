@@ -2,7 +2,7 @@
  * Toda a persistência passa pelo objecto DB definido em db.js.
  * Os gráficos passam pelo objecto Chart definido em chart.js. */
 
-const APP_VERSION = 'v33';
+const APP_VERSION = 'v34';
 
 /* A unidade de cada movimento é o que permite somar e comparar entre WODs.
  * Sem ela, "400" tanto são metros de corrida como repetições. */
@@ -85,6 +85,8 @@ async function init() {
   registerServiceWorker();
   await switchTab('evolucao');   // a app abre na leitura, não no registo
   maybeAutoBackup();            // não bloqueia o arranque: corre em segundo plano
+  askPersistentStorage();       // pede ao Android para não apagar os dados
+  maybeWeekSummary();           // ao domingo à noite (ou depois), o resumo da semana
 }
 
 function indexExercises() {
@@ -268,6 +270,7 @@ async function renderSessionList() {
   trainingDates = new Set(sessions.map((s) => s.date));
   if (dietMonth) renderDietGrid();
   renderWeekStrip(sessions);
+  renderQuickRepeat(details);   // "Repetir o último Treino 1 / 2" (progress.js)
 }
 
 function buildCard({ session, sets, wods }) {
@@ -291,6 +294,7 @@ function buildCard({ session, sets, wods }) {
   if (session.durationMin) metrics.push(session.durationMin + ' min');
   if (session.calories) metrics.push(session.calories + ' kcal');
   if (session.avgHr) metrics.push(session.avgHr + ' bpm');
+  if (session.rpe) metrics.push('RPE ' + session.rpe);
   if (metrics.length) {
     const el = document.createElement('div');
     el.className = 'card-metrics';
@@ -432,6 +436,9 @@ async function openEditor(sessionId) {
   $('#f-duration').value = session && session.durationMin != null ? session.durationMin : '';
   $('#f-calories').value = session && session.calories != null ? session.calories : '';
   $('#f-avghr').value = session && session.avgHr != null ? session.avgHr : '';
+  setEditorRpe(session && session.rpe ? session.rpe : null);
+  editor.externalId = session ? session.externalId || null : null;
+  editor.source = session ? session.source || 'manual' : 'manual';
   $('#f-notes').value = session ? (session.notes || '') : '';
 
   const w = wods[0] || null;
@@ -952,8 +959,9 @@ async function saveEditor() {
     avgHr: numOrNull($('#f-avghr').value),
     notes: $('#f-notes').value.trim(),
     slot: editor.slot === 2 ? 2 : 1,   // 1 = Treino 1 (CrossFit), 2 = Treino 2
-    source: 'manual',    // campo preparado para quando houver importação Garmin
-    externalId: null,
+    rpe: editor.rpe || null,           // esforço percebido 1–10 (progress.js)
+    source: editor.source || 'manual', // 'garmin' quando veio do ficheiro do Garmin
+    externalId: editor.externalId || null,
     updatedAt: new Date().toISOString()
   };
 
@@ -1654,7 +1662,7 @@ async function renderEvolution() {
       dateBySession[s.id] = s.date;
       intentBySession[s.id] = s.intent || '';
     });
-    renderDashForca(allSets, dateBySession);
+    await renderDashForca(allSets, dateBySession);
     renderStrengthSection(allSets, dateBySession, intentBySession);
     renderVolumeSection(allSets, dateBySession);
     await renderPatternSection(allSets, dateBySession);
@@ -2662,7 +2670,8 @@ async function doDriveRestore() {
     await renderDietGrid();
     await renderSettings();
 
-    toast(result.sessions + ' sessões e ' + result.bodyMetrics + ' medições restauradas');
+    toast(result.sessions + ' sessões e ' + result.bodyMetrics + ' medições restauradas' +
+      (result.skipped ? ' · ' + result.skipped + ' mais recentes cá ficaram' : ''));
   } catch (err) {
     console.error(err);
     toast('Falhou: ' + err.message);
@@ -2783,7 +2792,8 @@ async function importJSON(file) {
     await renderDietGrid();
     await renderSettings();
 
-    toast(result.sessions + ' sessões e ' + result.bodyMetrics + ' medições importadas');
+    toast(result.sessions + ' sessões e ' + result.bodyMetrics + ' medições importadas' +
+      (result.skipped ? ' · ' + result.skipped + ' mais recentes cá ficaram' : ''));
   } catch (err) {
     console.error(err);
     toast('Ficheiro inválido: ' + err.message);
@@ -3037,6 +3047,7 @@ function bindEvents() {
   bindTimerEvents();
   bindDashEvents();
   bindCondEvents();
+  bindProgressEvents();
   bindNutriEvents();
   [['#p-diet-train', 'dietKcalTrain'], ['#p-diet-rest', 'dietKcalRest'],
    ['#p-maint-train', 'maintKcalTrain'], ['#p-maint-rest', 'maintKcalRest']].forEach(([sel, key]) => {
