@@ -2,7 +2,7 @@
  * Toda a persistência passa pelo objecto DB definido em db.js.
  * Os gráficos passam pelo objecto Chart definido em chart.js. */
 
-const APP_VERSION = 'v34';
+const APP_VERSION = 'v35';
 
 /* A unidade de cada movimento é o que permite somar e comparar entre WODs.
  * Sem ela, "400" tanto são metros de corrida como repetições. */
@@ -86,7 +86,7 @@ async function init() {
   await switchTab('evolucao');   // a app abre na leitura, não no registo
   maybeAutoBackup();            // não bloqueia o arranque: corre em segundo plano
   askPersistentStorage();       // pede ao Android para não apagar os dados
-  maybeWeekSummary();           // ao domingo à noite (ou depois), o resumo da semana
+  if (!(await takeSharedText())) maybeWeekSummary();   // ao domingo à noite (ou depois), o resumo da semana
 }
 
 function indexExercises() {
@@ -270,6 +270,7 @@ async function renderSessionList() {
   trainingDates = new Set(sessions.map((s) => s.date));
   if (dietMonth) renderDietGrid();
   renderWeekStrip(sessions);
+  await renderPasteButton();      // "Colar treino" (wodpaste.js)
   renderQuickRepeat(details);   // "Repetir o último Treino 1 / 2" (progress.js)
 }
 
@@ -1028,6 +1029,7 @@ async function saveEditor() {
   }
 
   await DB.saveSession(session, sets, wods);
+  await clearPastedDraft();
 
   // Um single marcado RM acima do registado passa a ser o novo RM.
   let newRm = 0;
@@ -3048,6 +3050,7 @@ function bindEvents() {
   bindDashEvents();
   bindCondEvents();
   bindProgressEvents();
+  bindPasteEvents();
   bindNutriEvents();
   [['#p-diet-train', 'dietKcalTrain'], ['#p-diet-rest', 'dietKcalRest'],
    ['#p-maint-train', 'maintKcalTrain'], ['#p-maint-rest', 'maintKcalRest']].forEach(([sel, key]) => {

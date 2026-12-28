@@ -3209,3 +3209,13 @@ html.sheet-lock, html.sheet-lock body { overflow: hidden; }
 .goal-item .goal-row { flex: 1; min-width: 0; }
 .goal-form { display: flex; flex-direction: column; gap: 10px; }
 .goal-form select, .goal-form input { width: 100%; }
+
+/* v35 — Colar treino */
+.wp-sheet { display: flex; flex-direction: column; gap: 10px; }
+.wp-sheet textarea { width: 100%; min-height: 130px; }
+.wp-list { display: flex; flex-direction: column; margin-bottom: 8px; }
+.wp-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.wp-row b { font-weight: 650; min-width: 0; }
+.wp-row b em { font-style: normal; font-size: 11px; font-weight: 600; color: var(--load); }
+.wp-row span { color: var(--ink-dim); text-align: right; font-variant-numeric: tabular-nums; }
+.wp-sheet button:disabled { opacity: .45; }

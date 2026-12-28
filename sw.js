@@ -10,7 +10,7 @@
  * Mesmo assim, incrementa CACHE_NAME sempre que alterares ficheiros:
  * e o que garante que a copia offline tambem fica actualizada. */
 
-const CACHE_NAME = 'treino-v34';
+const CACHE_NAME = 'treino-v35';
 
 const SHELL = [
   './',
@@ -29,6 +29,7 @@ const SHELL = [
   './js/dash.js',
   './js/cond.js',
   './js/progress.js',
+  './js/wodpaste.js',
   './js/nutri.js',
   './js/app.js',
   './manifest.json',
@@ -52,6 +53,19 @@ self.addEventListener('activate', (ev) => {
 });
 
 self.addEventListener('fetch', (ev) => {
+  // Texto partilhado de outra app: fica na cache do telemovel e a app le-o
+  // ao abrir. O pedido nunca sai para a rede.
+  if (ev.request.method === 'POST' && new URL(ev.request.url).pathname.endsWith('/partilhar')) {
+    ev.respondWith((async () => {
+      const form = await ev.request.formData();
+      const text = ['title', 'text', 'url'].map((k) => form.get(k)).filter(Boolean).join('\n');
+      const cache = await caches.open(CACHE_NAME);
+      await cache.put('./shared-text', new Response(text));
+      return Response.redirect('./index.html?colar=1', 303);
+    })());
+    return;
+  }
+
   if (ev.request.method !== 'GET') return;
 
   const url = new URL(ev.request.url);
