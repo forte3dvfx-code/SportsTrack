@@ -596,12 +596,12 @@ async function garminPreview(text) {
   }).filter(Boolean);
 
   const sessions = await DB.getSessions();
-  const seen = new Set(sessions.map((s) => s.externalId).filter(Boolean));
+  const seen = new Set(sessions.map((s) => garminKey(s.externalId)).filter(Boolean));
   const plan = { fill: [], create: [], dup: 0, skipped: 0 };
   const byDate = {};
   acts.forEach((a) => {
     if (a.skip) { plan.skipped++; return; }
-    if (seen.has(a.ext)) { plan.dup++; return; }
+    if (seen.has(garminKey(a.ext))) { plan.dup++; return; }
     (byDate[a.when.date] = byDate[a.when.date] || []).push(a);
   });
   // Emparelha cada atividade com a sessão do mesmo dia mais parecida

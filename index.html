@@ -759,6 +759,7 @@
               <input type="number" id="f-avghr" inputmode="numeric" min="0" step="1" placeholder="—">
             </label>
           </div>
+          <div id="f-hr-extra"></div>
           <div class="field">
             <span class="label">Quão duro foi? <em>esforço 1–10</em></span>
             <div class="rpe-pick" id="f-rpe" role="radiogroup" aria-label="Esforço percebido de 1 a 10">
@@ -800,7 +801,7 @@
       <details class="block" open>
         <summary>WOD</summary>
         <div class="block-body">
-          <button type="button" class="btn-secondary" data-wp-open>Colar treino</button>
+          <button type="button" class="btn-secondary" data-wp-open="draft">Colar treino</button>
           <label class="field">
             <span class="label">Nome</span>
             <input type="text" id="f-wod-name" list="wod-names" placeholder="Fran, AMRAP 12, Chipper…" autocomplete="off">
@@ -1162,6 +1163,7 @@
 <script src="js/cond.js"></script>
 <script src="js/progress.js"></script>
 <script src="js/wodpaste.js"></script>
+<script src="js/bridge.js"></script>
 <script src="js/nutri.js"></script>
 <script src="js/app.js"></script>
 </body>

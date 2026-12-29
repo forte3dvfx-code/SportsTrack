@@ -503,7 +503,7 @@ function bindPasteEvents() {
     const open = ev.target.closest('[data-wp-open]');
     if (open) {
       const d = open.dataset.wpOpen === 'draft' ? await DB.getSetting('wodDraft', null) : null;
-      openPasteSheet(d ? d.text : '');
+      openPasteSheet(d && d.date === todayISO() ? d.text : '');
     } else if (ev.target.closest('[data-wp-clip]')) pasteFromClipboard();
     else if (ev.target.closest('[data-wp-use]')) usePastedWod();
     else if (ev.target.closest('[data-wp-later]')) savePastedDraft();

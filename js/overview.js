@@ -395,11 +395,9 @@ async function buildForecastContext(body, sessions) {
     DB.getSetting('calibrateMaint', true)
   ]);
   // Calorias de dia de treino e de descanso de cada plano; sem valor
-  // gravado, as de omissão (DIET_DEFAULTS em app.js).
-  const lT = Number(planTrain) || DIET_DEFAULTS.dietKcalTrain;
-  const lR = Number(planRest) || DIET_DEFAULTS.dietKcalRest;
-  const mT = Number(maintTrain) || DIET_DEFAULTS.maintKcalTrain;
-  const mR = Number(maintRest) || DIET_DEFAULTS.maintKcalRest;
+  // gravado ficam a null e a previsão pede-os.
+  const [lT, lR] = dietPair(planTrain, planRest);
+  const [mT, mR] = dietPair(maintTrain, maintRest);
   // O plano activo (perda ou manutenção) é o que se come nos dias cumpridos.
   const maintMode = dietPlan.mode === 'maint';
   const pT = maintMode ? mT : lT;
@@ -586,15 +584,15 @@ async function renderDietCalcHint() {
   const spw = ctx.spw;
   const plan = planAverage(ctx.lossTrain, ctx.lossRest, ctx.tdpw);
   const model = modelSpend(ctx);
-  const parts = ['Plano activo: ' + (ctx.planMode === 'maint' ? 'manutenção' : 'perda de peso') + '. Com ' + dec(spw) + ' treinos por semana em ' + dec(ctx.tdpw) + ' dias, o plano de perda dá em média ' +
-    Math.round(plan) + ' kcal/dia.'];
+  const parts = ['Plano activo: ' + (ctx.planMode === 'maint' ? 'manutenção' : 'perda de peso') + '. Com ' + dec(spw) + ' treinos por semana em ' + dec(ctx.tdpw) + ' dias' + (ctx.lossTrain != null
+    ? ', o plano de perda dá em média ' + Math.round(plan) + ' kcal/dia.' : '.')];
   if (ctx.maintTrain != null) {
     const maint = planAverage(ctx.maintTrain, ctx.maintRest, ctx.tdpw);
     const diff = (maint - model) / model * 100;
     parts.push('A manutenção do plano (' + Math.round(maint) + ' kcal) e a estimativa da fórmula (' +
       Math.round(model) + ' kcal) diferem ' + signed(diff, 0) + '%' +
       (Math.abs(diff) <= 10 ? ' — batem certo.' : ' — vale a pena confirmar as quantidades.'));
-    parts.push('Défice do plano de perda: cerca de ' + Math.round(maint - plan) + ' kcal/dia (≈' +
+    if (ctx.lossTrain != null) parts.push('Défice do plano de perda: cerca de ' + Math.round(maint - plan) + ' kcal/dia (≈' +
       dec((maint - plan) * 7 / 7700, 2) + ' kg por semana se cumprido todos os dias).');
   } else {
     parts.push('Gasto estimado pela fórmula: ' + Math.round(model) + ' kcal/dia.');

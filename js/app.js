@@ -2,7 +2,7 @@
  * Toda a persistência passa pelo objecto DB definido em db.js.
  * Os gráficos passam pelo objecto Chart definido em chart.js. */
 
-const APP_VERSION = 'v35';
+const APP_VERSION = 'v36';
 
 /* A unidade de cada movimento é o que permite somar e comparar entre WODs.
  * Sem ela, "400" tanto são metros de corrida como repetições. */
@@ -86,7 +86,7 @@ async function init() {
   await switchTab('evolucao');   // a app abre na leitura, não no registo
   maybeAutoBackup();            // não bloqueia o arranque: corre em segundo plano
   askPersistentStorage();       // pede ao Android para não apagar os dados
-  if (!(await takeSharedText())) maybeWeekSummary();   // ao domingo à noite (ou depois), o resumo da semana
+  if (!(await takeSharedText()) && !(await takeBridgeActivity())) maybeWeekSummary();   // ao domingo à noite (ou depois), o resumo da semana
 }
 
 function indexExercises() {
@@ -440,6 +440,9 @@ async function openEditor(sessionId) {
   setEditorRpe(session && session.rpe ? session.rpe : null);
   editor.externalId = session ? session.externalId || null : null;
   editor.source = session ? session.source || 'manual' : 'manual';
+  editor.maxHr = session ? session.maxHr || null : null;
+  editor.hrBins = session ? session.hrBins || null : null;
+  renderEditorHr();
   $('#f-notes').value = session ? (session.notes || '') : '';
 
   const w = wods[0] || null;
@@ -963,6 +966,8 @@ async function saveEditor() {
     rpe: editor.rpe || null,           // esforço percebido 1–10 (progress.js)
     source: editor.source || 'manual', // 'garmin' quando veio do ficheiro do Garmin
     externalId: editor.externalId || null,
+    maxHr: editor.maxHr || null,       // FC máxima e segundos por classes de 5 bpm (bridge.js)
+    hrBins: editor.hrBins || null,
     updatedAt: new Date().toISOString()
   };
 
@@ -1065,17 +1070,17 @@ let dietMap = {};       // 'YYYY-MM-DD' -> true/false
 const MONTH_NAMES_PT = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
   'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
-/* Calorias por omissão dos dois planos (perda e manutenção), em dias de
- * treino e de descanso. Já incluem 3 peças de fruta por dia; na manutenção
- * as 2 claras do pequeno-almoço e do lanche passam a 1 ovo inteiro. */
-const DIET_DEFAULTS = {
-  dietKcalTrain: 2200, dietKcalRest: 2020,
-  maintKcalTrain: 2750, maintKcalRest: 2570
-};
+/* Calorias dos dois planos (perda e manutenção), em dias de treino e de
+ * descanso. Não há valores por omissão: são pessoais e o código é público.
+ * Se só um dos dois dias estiver preenchido, vale para ambos. */
+function dietPair(train, rest) {
+  const t = Number(train) || null, r = Number(rest) || null;
+  return [t || r, r || t];
+}
 
 let dietStart = null;            // primeiro dia marcado: antes dele nada conta
 let trainingDates = new Set();   // dias com sessão registada
-let dietPlan = { mode: 'loss', lossTrain: 2200, lossRest: 2020, maintTrain: 2750, maintRest: 2570 };
+let dietPlan = { mode: 'loss', lossTrain: null, lossRest: null, maintTrain: null, maintRest: null };
 
 async function loadDiet() {
   const rows = await DB.getDietDays();
@@ -1087,14 +1092,10 @@ async function loadDiet() {
 }
 
 async function loadDietPlan() {
-  const get = (k) => DB.getSetting(k, DIET_DEFAULTS[k]).then((v) => Number(v) || DIET_DEFAULTS[k]);
-  dietPlan = {
-    mode: await DB.getSetting('dietMode', 'loss'),
-    lossTrain: await get('dietKcalTrain'),
-    lossRest: await get('dietKcalRest'),
-    maintTrain: await get('maintKcalTrain'),
-    maintRest: await get('maintKcalRest')
-  };
+  const get = (k) => DB.getSetting(k, null);
+  const [lossTrain, lossRest] = dietPair(await get('dietKcalTrain'), await get('dietKcalRest'));
+  const [maintTrain, maintRest] = dietPair(await get('maintKcalTrain'), await get('maintKcalRest'));
+  dietPlan = { mode: await DB.getSetting('dietMode', 'loss'), lossTrain, lossRest, maintTrain, maintRest };
 }
 
 /* Estado de um dia do plano:
@@ -1147,11 +1148,10 @@ async function renderDietGrid() {
   document.querySelectorAll('#diet-mode .seg').forEach((b) => {
     b.classList.toggle('is-active', b.dataset.mode === dietPlan.mode);
   });
-  $('#diet-plan-note').innerHTML = maint
-    ? '<b>Manutenção</b> · ' + dietPlan.maintTrain + ' kcal a treinar · ' + dietPlan.maintRest +
-      ' kcal a descansar<br><small>Pequeno-almoço e lanche com 3 ovos inteiros (sem claras), 3 peças de fruta por dia.</small>'
-    : '<b>Perda de peso</b> · ' + dietPlan.lossTrain + ' kcal a treinar · ' + dietPlan.lossRest +
-      ' kcal a descansar<br><small>Pequeno-almoço e lanche com 2 ovos + 2 claras, 3 peças de fruta por dia.</small>';
+  const kT = maint ? dietPlan.maintTrain : dietPlan.lossTrain, kR = maint ? dietPlan.maintRest : dietPlan.lossRest;
+  $('#diet-plan-note').innerHTML = '<b>' + (maint ? 'Manutenção' : 'Perda de peso') + '</b> · ' + (kT
+    ? kT + ' kcal a treinar · ' + kR + ' kcal a descansar'
+    : 'faltam as calorias deste plano. Escreve-as em Definições → Perfil para teres a previsão de peso.');
 
   // Não deixa navegar para o futuro: marcar amanhã não faz sentido.
   const now = new Date();
@@ -1198,10 +1198,10 @@ async function renderDietGrid() {
       cell.addEventListener('click', () => toggleDietDay(date));
     }
 
-    cell.title = (target.train ? 'Treino' : 'Descanso') + ' · ' + target.kcal + ' kcal';
+    cell.title = (target.train ? 'Treino' : 'Descanso') + (target.kcal ? ' · ' + target.kcal + ' kcal' : '');
     cell.setAttribute('aria-label', date + ': ' +
       (state === true ? 'cumpri' : state === false ? 'não cumpri' : 'sem contar') +
-      ', ' + (target.train ? 'dia de treino' : 'dia de descanso') + ', ' + target.kcal + ' kcal');
+      ', ' + (target.train ? 'dia de treino' : 'dia de descanso') + (target.kcal ? ', ' + target.kcal + ' kcal' : ''));
     grid.appendChild(cell);
   }
 
@@ -1260,7 +1260,7 @@ function renderDietTiles() {
     ['Cumpridos', done + '/' + counted, 'dias neste mês'],
     ['Taxa', pct + '%', failed + (failed === 1 ? ' dia falhado' : ' dias falhados')],
     ['Sequência', String(streak), streak === 1 ? 'dia' : 'dias'],
-    ['Hoje', today.kcal.toLocaleString('pt-PT'), 'kcal · ' + (today.train ? 'treino' : 'descanso')]
+    ['Hoje', today.kcal ? today.kcal.toLocaleString('pt-PT') : '—', 'kcal · ' + (today.train ? 'treino' : 'descanso')]
   ].forEach(([label, value, unit]) => {
     const tile = document.createElement('div');
     tile.className = 'tile';
@@ -2593,11 +2593,10 @@ async function renderSettings() {
   $('#p-weekly-target2').value = String(weeklyTarget2);
   renderPresetList();
   const goalWeight = await DB.getSetting('goalWeight', null);
-  // Sem valor gravado, mostram-se as calorias por omissão dos dois planos.
   const kcalFields = [['#p-diet-train', 'dietKcalTrain'], ['#p-diet-rest', 'dietKcalRest'],
     ['#p-maint-train', 'maintKcalTrain'], ['#p-maint-rest', 'maintKcalRest']];
   for (const [sel, key] of kcalFields) {
-    const v = await DB.getSetting(key, DIET_DEFAULTS[key]);
+    const v = await DB.getSetting(key, null);
     $(sel).value = v != null ? v : '';
   }
   $('#p-calibrate').checked = !!(await DB.getSetting('calibrateMaint', true));
@@ -3051,6 +3050,7 @@ function bindEvents() {
   bindCondEvents();
   bindProgressEvents();
   bindPasteEvents();
+  bindBridgeEvents();
   bindNutriEvents();
   [['#p-diet-train', 'dietKcalTrain'], ['#p-diet-rest', 'dietKcalRest'],
    ['#p-maint-train', 'maintKcalTrain'], ['#p-maint-rest', 'maintKcalRest']].forEach(([sel, key]) => {

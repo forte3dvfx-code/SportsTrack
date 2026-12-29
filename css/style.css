@@ -3219,3 +3219,13 @@ html.sheet-lock, html.sheet-lock body { overflow: hidden; }
 .wp-row b em { font-style: normal; font-size: 11px; font-weight: 600; color: var(--load); }
 .wp-row span { color: var(--ink-dim); text-align: right; font-variant-numeric: tabular-nums; }
 .wp-sheet button:disabled { opacity: .45; }
+
+/* v36 — tempo por zona de FC (Ponte Garmin) */
+.hz { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; font-size: 13px; }
+.hz-row { display: grid; grid-template-columns: 124px 1fr 56px; align-items: center; gap: 10px; }
+.hz-row small { color: var(--ink-dim); }
+.hz-row b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.hz-row i { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.hz-row u { display: block; height: 100%; border-radius: 4px; background: var(--load); }
+.hz-row .z0 { opacity: .3; } .hz-row .z1 { opacity: .45; } .hz-row .z2 { opacity: .6; } .hz-row .z3 { opacity: .8; }
+.bridge-sheet > button { width: 100%; margin-top: 10px; }
