@@ -325,7 +325,8 @@ async function importPresetsFile(file) {
         qty: num(m.qty),
         weightKg: num(m.weightKg),
         everyRound: m.everyRound !== false,
-        scheme: typeof m.scheme === 'string' && m.scheme ? m.scheme : null
+        scheme: typeof m.scheme === 'string' && m.scheme ? m.scheme : null,
+        ...wodMoveExtras(m)
       })),
       updatedAt: new Date().toISOString()
     };

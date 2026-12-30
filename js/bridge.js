@@ -98,6 +98,7 @@ async function takeBridgeActivity() {
     row('flame', 'Calorias', a.calories != null ? (a.calApprox ? '≈ ' : '') + a.calories + ' kcal' : '') +
     row('heart', 'FC média', a.avgHr ? a.avgHr + ' bpm' : '') + row('pulse', 'FC máxima', a.maxHr ? a.maxHr + ' bpm' : '') +
     row('ruler', 'Distância', a.dist ? (a.dist / 1000).toFixed(2).replace('.', ',') + ' km' : '') + '</div>' +
+    hrVerdictHtml({ date: a.date, durationMin: Math.round(a.sec / 60), avgHr: a.avgHr, maxHr: a.maxHr, hrBins: a.hrBins, slot: a.isRun ? 2 : 1 }, all, false) +
     hrZonesHtml(a.hrBins, hrProfile.maxHr) +
     (a.hrBins && !hrProfile.maxHr ? '<p class="hint">Preenche a FC máxima em Definições para veres o tempo por zona.</p>' : '') +
     (a.calApprox ? '<p class="hint">Calorias aproximadas: o Garmin gravou-as em blocos maiores do que o treino. Confirma no relógio.</p>' : '') +
@@ -149,12 +150,16 @@ function fillBridgeRun(a) {
 /* FC máxima e zonas, por baixo das métricas da sessão. */
 async function renderEditorHr() {
   const host = $('#f-hr-extra');
-  host.innerHTML = '';
-  if (!editor.maxHr && !editor.hrBins) return;
+  const ed = editor;
+  const avgHr = numOrNull($('#f-avghr').value);
+  if (!ed || (!ed.maxHr && !ed.hrBins && !avgHr)) { host.innerHTML = ''; return; }
   await loadHrProfile();
-  if (!editor) return;
-  host.innerHTML = (editor.maxHr ? '<p class="hint">FC máxima neste treino: ' + Number(editor.maxHr) + ' bpm</p>' : '') +
-    hrZonesHtml(editor.hrBins, hrProfile.maxHr);
+  const sessions = await DB.getSessions();
+  if (editor !== ed) return;
+  const now = { id: ed.id, date: $('#f-date').value || todayISO(), slot: ed.slot, rpe: ed.rpe || null, durationMin: numOrNull($('#f-duration').value),
+    avgHr: numOrNull($('#f-avghr').value), maxHr: ed.maxHr, hrBins: ed.hrBins };
+  host.innerHTML = hrVerdictHtml(now, sessions, ed.groups.length > 0) +
+    (ed.maxHr ? '<p class="hint">FC máxima neste treino: ' + Number(ed.maxHr) + ' bpm</p>' : '') + hrZonesHtml(ed.hrBins, hrProfile.maxHr);
 }
 
 function bindBridgeEvents() {

@@ -373,7 +373,7 @@ function moveEntries(rows) {
       const key = fam ? 'fam-' + fam.key : m.exerciseId;
       (by[key] = by[key] || []).push({
         ex: m.exerciseId, date: r.s.date, slot: sessionSlot(r.s), kind: r.kind, wod: w.name || 'WOD',
-        total: movementTotal(w, m), kg: m.weightKg != null ? Number(m.weightKg) : null,
+        total: movementTotal(w, m), per: w.format === 'amrap' && m.everyRound !== false ? m.qty : null, kg: m.weightKg != null ? Number(m.weightKg) : null,
         idx: r.idx, lv: r.lv
       });
     }));
@@ -406,7 +406,8 @@ function moveCardHtml(key, list) {
 
   const groups = {};
   list.forEach((e) => {
-    const k = e.ex + '|' + (e.total != null ? Math.round(e.total) : 'max') + '|' + (e.kg != null ? e.kg : '');
+    // Num AMRAP a prescrição é a ronda; o total depende de quantas fizeste.
+    const k = e.ex + '|' + (e.per != null ? 'r' + e.per : e.total != null ? Math.round(e.total) : 'max') + '|' + (e.kg != null ? e.kg : '');
     (groups[k] = groups[k] || []).push(e);
   });
   const repeated = Object.keys(groups).filter((k) => groups[k].length > 1)
@@ -423,7 +424,7 @@ function moveCardHtml(key, list) {
     const before = g.length >= 4 ? avgIdx(g.slice(n, 2 * n)) : g[g.length - 1].idx;
     const d = now != null && before != null ? now - before : null;
     const txt = (v) => v != null ? Math.round(v) : '—';
-    return '<div class="pgroup"><div class="pg-head"><b>' + escapeHtml(varOf(g[0])) + presc(g[0]) + '</b><span>' + g.length + '× · índice ' +
+    return '<div class="pgroup"><div class="pg-head"><b>' + escapeHtml(varOf(g[0])) + (g[0].per != null ? presc(Object.assign({}, g[0], { total: g[0].per })) + ' por ronda' : presc(g[0])) + '</b><span>' + g.length + '× · índice ' +
       txt(before) + ' → ' + txt(now) + ' ' +
       // Mesma prescrição com índice mais baixo = custou menos = estás melhor.
       deltaChip(d, '', 'down', 0) + '</span></div>' +

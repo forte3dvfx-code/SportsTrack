@@ -439,9 +439,11 @@ async function renderDashResumo(sessions, allSets, body) {
   const lifts = liftsPanelHtml(allSets, dateBySession, false);
   const goalsHtml = await goalsTileHtml(wst, liftEntries(allSets, dateBySession));
 
+  const hrHtml = await hrTileHtml(sessions);
+
   host.innerHTML =
     '<div class="dgrid">' +
-      weekTileHtml(sessions) +
+      weekTileHtml(sessions) + hrHtml +
       tile({ cls: 'dt-ring', lens: 'sessoes',
         top: miniRing(target ? n / target : 0, n + '/' + target),
         label: 'Esta semana',

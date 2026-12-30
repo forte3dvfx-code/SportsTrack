@@ -595,6 +595,8 @@ async function timerToEditor() {
       $('#f-wod-min').value = Math.floor(res.totalSec / 60);
       $('#f-wod-sec').value = res.totalSec % 60;
       if (c.fortime.capMin && !$('#f-wod-cap').value) $('#f-wod-cap').value = c.fortime.capMin;
+      editor.wodCapped = !!res.capped;
+      checkWodCap();
     }
   } else if (c.mode === 'amrap') {
     if (empty || $('#f-wod-format').value === 'other') $('#f-wod-format').value = 'amrap';

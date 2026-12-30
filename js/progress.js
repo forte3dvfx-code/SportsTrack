@@ -203,9 +203,10 @@ async function repeatLast(slot) {
     $('#f-wod-cap').value = w.capMin != null ? w.capMin : '';
     $('#f-wod-rounds-planned').value = w.roundsPlanned != null ? w.roundsPlanned : '';
     $('#f-wod-desc').value = w.description || '';
-    wodMovements = (w.movements || []).map((m) => ({
+    if (wodRoundsAuto(w.movements || [])) $('#f-wod-rounds-planned').value = '';
+    wodMovements = (w.movements || []).map(wodMoveBlank).map((m) => ({
       exerciseId: m.exerciseId, qty: m.qty != null ? m.qty : null, weightKg: m.weightKg != null ? m.weightKg : null,
-      everyRound: m.everyRound !== false, scheme: m.scheme || null
+      everyRound: m.everyRound !== false, scheme: m.scheme || null, ...wodMoveExtras(m)
     }));
     renderWodMovements();
     refreshWodFields();
@@ -251,6 +252,16 @@ async function weekSummaryHtml(key) {
   line('pulse', 'Intensidade', idxW != null ? Math.round(idxW) + '<small>/100</small>' : '—',
     (idxP != null && idxW != null ? 'semana anterior ' + Math.round(idxP) + ' ' + deltaChip(idxW - idxP, '', null, 0) : 'sem semana anterior para comparar') +
     (rpes.length ? ' · esforço marcado ' + kgTxt(rpes.reduce((a, b) => a + b, 0) / rpes.length, 1) + '/10' : ''));
+
+  // Coração: dias fortes e tempo acima de 80% da FC máxima.
+  const hrW = hrRows(week);
+  if (hrW.length) {
+    const strong = new Set(hrW.filter((x) => x.e.lv >= 2).map((x) => x.s.date)).size;
+    const zoned = hrW.filter((x) => x.e.byZones);
+    line('heart', 'Dias fortes pela FC', String(strong),
+      zoned.length ? Math.round(zoned.reduce((a, x) => a + x.e.hard, 0)) + ' min acima de 80% da FC máxima, em ' + zoned.length + (zoned.length === 1 ? ' treino' : ' treinos') + ' com zonas'
+        : 'só pela FC média: envia os treinos pela Ponte para veres as zonas');
+  }
 
   // 3. Peso: média da semana contra a anterior.
   const wk = weeklyWeightAverages(body);
@@ -723,6 +734,7 @@ function bindProgressEvents() {
       if (!b) return;
       const v = Number(b.dataset.rpe);
       setEditorRpe(editor.rpe === v ? null : v);   // tocar outra vez tira
+      renderEditorHr();
     });
   }
   document.addEventListener('click', (ev) => {

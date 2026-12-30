@@ -11,8 +11,6 @@
  *
  * Carregado antes do app.js; usa os globais dele só quando é chamado. */
 
-let rmEditing = null;   // exerciseId em edição no formulário
-
 function renderRmTable(allSets, dateBySession) {
   const host = $('#rm-list');
   const since = addDaysISO(todayISO(), -90);
@@ -64,35 +62,20 @@ function renderRmTable(allSets, dateBySession) {
     });
   }
 
-  fillRmSelect();
+  syncRmPick();
 }
 
-/* Seletor de movimentos: barras e halteres primeiro (onde há RM com sentido). */
-function fillRmSelect() {
-  const sel = $('#rm-ex');
-  const keep = rmEditing || sel.value;
-  sel.innerHTML = '';
-  ['barbell', 'dumbbell', 'gymnastics', 'other'].forEach((cat) => {
-    const inCat = exercises.filter((e) => e.category === cat);
-    if (!inCat.length) return;
-    const g = document.createElement('optgroup');
-    g.label = cat;
-    inCat.forEach((e) => {
-      const o = document.createElement('option');
-      o.value = e.id;
-      o.textContent = e.name + (prMap[e.id] ? ' · RM ' + prMap[e.id].kg : '');
-      g.appendChild(o);
-    });
-    sel.appendChild(g);
-  });
-  if (keep) sel.value = keep;
+let rmPicked = null;    // movimento escolhido no formulário
+
+function syncRmPick() {
+  if (rmPicked && !exercisesById[rmPicked]) rmPicked = null;
+  $('#rm-pick').textContent = rmPicked ? exerciseName(rmPicked) : 'Escolher movimento';
 }
 
 function fillRmForm(id) {
-  rmEditing = id;
+  rmPicked = id;
   const p = prMap[id];
-  fillRmSelect();
-  $('#rm-ex').value = id;
+  syncRmPick();
   $('#rm-kg').value = p ? p.kg : '';
   $('#rm-date').value = p && p.date ? p.date : '';
   $('#rm-save').textContent = p ? 'Actualizar' : 'Guardar';
@@ -100,14 +83,14 @@ function fillRmForm(id) {
 }
 
 async function saveRmForm() {
-  const id = $('#rm-ex').value;
+  const id = rmPicked;
   const kg = numOrNull($('#rm-kg').value);
   if (!id) return toast('Escolhe o movimento.');
   if (!(kg > 0)) return toast('Indica a carga do RM.');
   const date = $('#rm-date').value || null;
   await DB.savePr({ exerciseId: id, kg: kg, date: date, updatedAt: new Date().toISOString() });
   await loadPrs();
-  rmEditing = null;
+  rmPicked = null;
   $('#rm-kg').value = '';
   $('#rm-date').value = '';
   $('#rm-save').textContent = 'Guardar';
@@ -117,11 +100,7 @@ async function saveRmForm() {
 
 function bindRmEvents() {
   $('#rm-save').addEventListener('click', saveRmForm);
-  $('#rm-ex').addEventListener('change', (ev) => {
-    const p = prMap[ev.target.value];
-    rmEditing = p ? ev.target.value : null;
-    $('#rm-kg').value = p ? p.kg : '';
-    $('#rm-date').value = p && p.date ? p.date : '';
-    $('#rm-save').textContent = p ? 'Actualizar' : 'Guardar';
-  });
+  $('#rm-pick').addEventListener('click', () => openPicker({
+    title: 'Movimento do RM', selectedId: rmPicked, onPick: ([id]) => fillRmForm(id)
+  }));
 }

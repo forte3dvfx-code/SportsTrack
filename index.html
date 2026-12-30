@@ -248,7 +248,7 @@
         </div>
         <div id="rm-list" class="rm-list"></div>
         <div class="rm-form">
-          <select id="rm-ex" aria-label="Movimento do RM"></select>
+          <button type="button" class="pick-btn" id="rm-pick">Escolher movimento</button>
           <div class="rm-form-row">
             <input type="number" id="rm-kg" inputmode="decimal" min="0" step="0.5" placeholder="kg" aria-label="Carga do RM">
             <input type="date" id="rm-date" aria-label="Data do RM (opcional)">
@@ -688,10 +688,10 @@
       <div class="new-exercise">
         <input type="text" id="f-cat-name" placeholder="Novo movimento (inglês)">
         <select id="f-cat-category">
-          <option value="barbell">barbell</option>
-          <option value="dumbbell">dumbbell</option>
-          <option value="gymnastics">gymnastics</option>
-          <option value="other">other</option>
+          <option value="barbell">Barra</option>
+          <option value="dumbbell">Halteres / KB</option>
+          <option value="gymnastics">Ginástica</option>
+          <option value="other">Outro</option>
         </select>
         <select id="f-cat-unit" aria-label="Unidade">
           <option value="reps">reps</option>
@@ -701,6 +701,7 @@
         </select>
         <button class="btn-secondary" id="btn-cat-add">Criar</button>
       </div>
+      <input type="search" id="cat-search" class="picker-q" placeholder="Procurar movimento…" aria-label="Procurar no catálogo" autocomplete="off">
       <div id="catalog-list" class="catalog"></div>
     </section>
 
@@ -779,22 +780,7 @@
         <div class="block-body">
           <div id="groups"></div>
 
-          <div class="add-exercise">
-            <select id="f-exercise-pick">
-              <option value="">Adicionar exercício…</option>
-            </select>
-          </div>
-
-          <div class="new-exercise" id="new-exercise" hidden>
-            <input type="text" id="f-new-exercise-name" placeholder="Nome do movimento (inglês)">
-            <select id="f-new-exercise-cat">
-              <option value="barbell">barbell</option>
-              <option value="dumbbell">dumbbell</option>
-              <option value="gymnastics">gymnastics</option>
-              <option value="other">other</option>
-            </select>
-            <button class="btn-secondary" id="btn-create-exercise">Criar</button>
-          </div>
+          <button type="button" class="btn-secondary pick-add" id="btn-exercise-pick">+ Adicionar exercício</button>
         </div>
       </details>
 
@@ -830,9 +816,17 @@
           </div>
 
           <label class="field" id="wod-cap-field">
-            <span class="label">Tempo limite <em>min, se houver</em></span>
+            <span class="label" id="wod-cap-label">Time cap <em>min, só se houver</em></span>
             <input type="number" id="f-wod-cap" inputmode="numeric" min="0" step="1" placeholder="—">
           </label>
+
+          <div class="field" id="wod-finish" hidden>
+            <span class="label">Acabaste dentro do cap?</span>
+            <div class="segmented small">
+              <button type="button" class="seg" data-capped="0">Acabei</button>
+              <button type="button" class="seg" data-capped="1">Bati no cap</button>
+            </div>
+          </div>
 
           <div class="row-2" id="wod-time-fields">
             <label class="field">
@@ -845,34 +839,33 @@
             </label>
           </div>
 
-          <p class="outcome-note" id="wod-outcome-note" hidden></p>
-
           <label class="field" id="wod-reps-field" hidden>
-            <span class="label">Repetições feitas <em>até ao limite</em></span>
+            <span class="label">Repetições feitas <em>até ao cap</em></span>
             <input type="number" id="f-wod-repsdone" inputmode="numeric" min="0" step="1" placeholder="—">
           </label>
 
           <div class="row-2" id="wod-round-fields" hidden>
             <label class="field">
-              <span class="label">Rondas</span>
+              <span class="label">Rondas completas</span>
               <input type="number" id="f-wod-rounds" inputmode="numeric" min="0" step="1" placeholder="—">
             </label>
             <label class="field">
-              <span class="label">Reps extra</span>
+              <span class="label">Reps a mais</span>
               <input type="number" id="f-wod-extra" inputmode="numeric" min="0" step="1" placeholder="—">
             </label>
           </div>
 
           <label class="field" id="wod-rounds-planned-field">
-            <span class="label">Rondas prescritas <em>se as houver</em></span>
+            <span class="label">Rondas do treino <em>se as houver</em></span>
             <input type="number" id="f-wod-rounds-planned" inputmode="numeric" min="0" step="1" placeholder="—">
           </label>
+
+          <p class="outcome-note" id="wod-outcome-note" hidden></p>
 
           <div class="field">
             <span class="label">Movimentos</span>
             <div id="wod-movements"></div>
-            <p class="hint">Mesmo banco de exercícios da força. Reps aceita um número
-            ou um esquema como 21-15-9.</p>
+            <p class="hint">Deixa a quantidade vazia quando foi ao máximo.</p>
           </div>
 
           <label class="field">
@@ -1163,7 +1156,9 @@
 <script src="js/cond.js"></script>
 <script src="js/progress.js"></script>
 <script src="js/wodpaste.js"></script>
+<script src="js/picker.js"></script>
 <script src="js/bridge.js"></script>
+<script src="js/hreval.js"></script>
 <script src="js/nutri.js"></script>
 <script src="js/app.js"></script>
 </body>

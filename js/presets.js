@@ -210,6 +210,8 @@ async function applyPreset(id) {
   if (missing.length) await ensureExercises(missing);
 
   setEditorSlot(p.slot || 2);
+  editor.wodCapped = false;
+  editor.emomK = null;
   editor.presetId = id;   // o timer do editor arranca com a configuração deste treino
   $('#f-wod-name').value = p.name;
   $('#f-wod-format').value = p.format || 'other';
@@ -221,7 +223,8 @@ async function applyPreset(id) {
     qty: m.qty != null ? m.qty : null,
     weightKg: m.weightKg != null ? m.weightKg : null,
     everyRound: m.everyRound !== false,
-    scheme: m.scheme || null
+    scheme: m.scheme || null,
+    ...wodMoveExtras(m)
   }));
   renderWodMovements();
   refreshWodFields();
@@ -250,15 +253,16 @@ async function savePresetFromEditor() {
     slot: editor.slot,
     weekday: same ? same.weekday : weekdayOf(date),
     format: $('#f-wod-format').value,
-    roundsPlanned: numOrNull($('#f-wod-rounds-planned').value),
+    roundsPlanned: wodRoundsAuto(moves) ? null : numOrNull($('#f-wod-rounds-planned').value),
     capMin: numOrNull($('#f-wod-cap').value),
     description: $('#f-wod-desc').value.trim(),
-    movements: moves.map((m) => ({
+    movements: moves.map(wodMoveBlank).map((m) => ({
       name: exerciseName(m.exerciseId),
       qty: m.qty != null ? m.qty : null,
       weightKg: m.weightKg != null ? m.weightKg : null,
       everyRound: m.everyRound !== false,
-      scheme: m.scheme || null
+      scheme: m.scheme || null,
+      ...wodMoveExtras(m)
     })),
     updatedAt: new Date().toISOString()
   };

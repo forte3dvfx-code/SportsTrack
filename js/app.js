@@ -2,7 +2,7 @@
  * Toda a persistência passa pelo objecto DB definido em db.js.
  * Os gráficos passam pelo objecto Chart definido em chart.js. */
 
-const APP_VERSION = 'v36';
+const APP_VERSION = 'v37';
 
 /* A unidade de cada movimento é o que permite somar e comparar entre WODs.
  * Sem ela, "400" tanto são metros de corrida como repetições. */
@@ -16,6 +16,18 @@ function exerciseUnit(id) {
 /* Total de um movimento num WOD, já com as rondas aplicadas. */
 function movementTotal(w, m) {
   if (m.qty == null) return null;
+  // Num AMRAP contam as rondas feitas, mais a parte da ronda a meio que coube
+  // a este movimento (as reps extra gastam-se pela ordem do treino).
+  if (w.format === 'amrap' && m.everyRound !== false && w.rounds != null) {
+    let left = w.extraReps || 0, extra = 0;
+    for (const o of w.movements || []) {
+      if (o.qty == null || o.everyRound === false || exerciseUnit(o.exerciseId) === 'm') continue;
+      const part = Math.min(left, o.qty);
+      if (o === m) { extra = part; break; }
+      left -= part;
+    }
+    return m.qty * w.rounds + extra;
+  }
   const rounds = (m.everyRound && w.roundsPlanned) ? w.roundsPlanned : 1;
   return m.qty * rounds;
 }
@@ -92,31 +104,6 @@ async function init() {
 function indexExercises() {
   exercisesById = {};
   exercises.forEach((e) => { exercisesById[e.id] = e; });
-}
-
-function fillExercisePicker() {
-  const pick = $('#f-exercise-pick');
-  pick.innerHTML = '<option value="">Adicionar exercício…</option>';
-
-  // Agrupado por categoria: encontra-se mais depressa do que numa lista corrida.
-  ['barbell', 'dumbbell', 'gymnastics', 'other'].forEach((cat) => {
-    const inCat = exercises.filter((e) => e.category === cat);
-    if (!inCat.length) return;
-    const group = document.createElement('optgroup');
-    group.label = cat;
-    inCat.forEach((e) => {
-      const opt = document.createElement('option');
-      opt.value = e.id;
-      opt.textContent = e.name;
-      group.appendChild(opt);
-    });
-    pick.appendChild(group);
-  });
-
-  const newOpt = document.createElement('option');
-  newOpt.value = '__new__';
-  newOpt.textContent = '+ Novo movimento…';
-  pick.appendChild(newOpt);
 }
 
 /* ---------- Separadores ---------- */
@@ -397,6 +384,9 @@ function wodResult(w) {
   if (w.format === 'amrap' && w.rounds != null) {
     return w.rounds + (w.extraReps ? '+' + w.extraReps : '') + ' rondas';
   }
+  if (w.format === 'emom' && w.timeSec == null && w.capMin) {
+    return w.capMin + ' min' + (w.roundsPlanned ? ' · ' + w.roundsPlanned + ' rondas' : '');
+  }
   if (w.finished === false) {
     const cap = w.capMin != null ? 'CAP ' + w.capMin + ':00' : 'CAP';
     return cap + (w.repsDone != null ? ' · ' + w.repsDone + ' reps' : '');
@@ -424,6 +414,8 @@ async function openEditor(sessionId) {
 
   editor = {
     id: session ? session.id : DB.uid(),
+    existing: !!session,
+    wodCapped: !!(wods[0] && wods[0].finished === false),
     groups: groupSets(sets)
   };
 
@@ -471,7 +463,8 @@ async function openEditor(sessionId) {
               ? Number(m.reps) : null),
         weightKg: m.weightKg != null ? m.weightKg : null,
         everyRound: m.everyRound !== false,
-        scheme: m.scheme || (m.qty == null && m.reps && !isFinite(Number(m.reps)) ? m.reps : null)
+        scheme: m.scheme || (m.qty == null && m.reps && !isFinite(Number(m.reps)) ? m.reps : null),
+        ...wodMoveExtras(m)
       }))
     : [];
   if (w && !wodMovements.length && w.weightKg != null) {
@@ -534,56 +527,110 @@ function setWodScaling(value) {
   });
 }
 
-/* O resultado não se marca: sai da comparação entre o tempo registado e o
- * limite. Bater exactamente no limite conta como não ter concluído — quem
- * acaba, acaba antes. */
+/* O que se pede depende do formato:
+ *   For time          o tempo; com time cap, "acabei" ou "bati no cap" (e as reps)
+ *   AMRAP             rondas completas e reps a mais, nunca um tempo
+ *   EMOM              duração e rondas; não há tempo a bater */
 function computeWodOutcome() {
+  const format = $('#f-wod-format').value;
   const capMin = numOrNull($('#f-wod-cap').value);
   const min = numOrNull($('#f-wod-min').value);
   const sec = numOrNull($('#f-wod-sec').value);
-  const hasTime = (min != null || sec != null);
-  const timeSec = hasTime ? ((min || 0) * 60 + (sec || 0)) : null;
-
-  if (capMin == null || timeSec == null) {
-    return { capMin: capMin, timeSec: timeSec, capped: false, known: false };
-  }
-  return {
-    capMin: capMin,
-    timeSec: timeSec,
-    capped: timeSec >= capMin * 60,
-    known: true
-  };
+  const typed = (min != null || sec != null) ? ((min || 0) * 60 + (sec || 0)) : null;
+  const timed = format === 'forTime' || format === 'other';
+  const capped = timed && capMin > 0 && !!editor.wodCapped;
+  return { capMin, capped, timed, timeSec: format === 'amrap' ? null : capped ? capMin * 60 : typed };
 }
 
-function refreshWodFields() {
-  const format = $('#f-wod-format').value;
-  const isAmrap = (format === 'amrap');
+/* Num EMOM, as rondas saem da duração e do número de exercícios (um por
+ * minuto): 20 minutos com 4 dão 5. Só preenche o que não escreveste. */
+function syncEmomRounds() {
+  if (!editor || editor.existing || $('#f-wod-format').value !== 'emom' || wodMovements.some((m) => m.goal)) return;
+  const field = $('#f-wod-rounds-planned');
+  if (field.value && Number(field.value) !== editor.emomAuto) return;
+  const cap = numOrNull($('#f-wod-cap').value);
+  const n = wodMovements.length;
+  const k = editor.emomK ? Math.max(1, editor.emomK + n - editor.emomN) : n;
+  editor.emomAuto = cap && k && cap % k === 0 ? cap / k : null;
+  field.value = editor.emomAuto || '';
+}
 
-  // Num AMRAP não se bate no tempo: o tempo é fixo e o resultado são rondas.
-  $('#wod-round-fields').hidden = !isAmrap;
-  $('#wod-time-fields').hidden = isAmrap;
-  $('#wod-cap-field').hidden = isAmrap;
-  // Num AMRAP as rondas são o resultado, não a prescrição.
-  $('#wod-rounds-planned-field').hidden = isAmrap;
-
-  const outcome = computeWodOutcome();
-  const note = $('#wod-outcome-note');
-
-  if (isAmrap || !outcome.known) {
-    note.hidden = true;
-    $('#wod-reps-field').hidden = true;
-    return;
+/* Linha de leitura por baixo dos campos: diz o que a app percebeu. */
+function wodOutcomeText(format, o) {
+  if (format === 'emom') {
+    const r = numOrNull($('#f-wod-rounds-planned').value);
+    if (!o.capMin || wodMovements.some((m) => m.goal)) return '';
+    if (!r) return wodMovements.length ? 'Escreve quantas rondas fazes em ' + o.capMin + ' minutos.' : '';
+    const per = o.capMin / r;
+    return per === 1 ? r + ' rondas de 1 minuto: tudo no mesmo minuto.'
+      : Number.isInteger(per) ? r + ' rondas de ' + per + ' minutos.' : r + ' rondas não dão certo com ' + o.capMin + ' minutos: confirma.';
   }
+  if (format === 'amrap') {
+    const rounds = numOrNull($('#f-wod-rounds').value), extra = numOrNull($('#f-wod-extra').value) || 0;
+    const each = wodMovements.filter((m) => m.everyRound !== false);
+    const units = each.map((m) => exerciseUnit(m.exerciseId));
+    // Só há uma soma com sentido se tudo se contar em reps ou calorias.
+    if (!each.length || each.some((m) => m.qty == null) || units.some((u) => u === 'm' || u === 's')) return '';
+    const one = each.reduce((a, m) => a + m.qty, 0);
+    if (rounds == null) return 'Uma ronda são ' + one + ' reps.';
+    if (one && extra >= one) return extra + ' reps a mais já dão outra ronda (uma ronda são ' + one + ').';
+    return 'Total: ' + (rounds * one + extra).toLocaleString('pt-PT') + ' reps.';
+  }
+  if (!o.capMin) return '';
+  if (o.capped) return 'Não acabaste dentro do cap de ' + o.capMin + ' min. Conta as reps que fizeste.';
+  if (o.timeSec == null) return '';
+  return o.timeSec < o.capMin * 60 ? 'Acabaste com ' + fmtTime(o.capMin * 60 - o.timeSec) + ' de sobra.' : 'Esse tempo já chega ao cap: escolhe "Bati no cap".';
+}
 
-  note.hidden = false;
-  note.className = 'outcome-note ' + (outcome.capped ? 'is-capped' : 'is-done');
-  note.textContent = outcome.capped
-    ? 'Bateste no limite de ' + outcome.capMin + ':00.'
-    : 'Concluíste dentro do limite, com ' +
-      fmtTime(outcome.capMin * 60 - outcome.timeSec) + ' de sobra.';
+const WOD_CAP_LABEL = {
+  forTime: 'Time cap <em>min, só se houver</em>', other: 'Time cap <em>min, só se houver</em>',
+  amrap: 'Duração do AMRAP <em>min</em>', emom: 'Duração do EMOM <em>min</em>'
+};
 
-  // O campo de repetições só faz sentido quando não acabaste.
-  $('#wod-reps-field').hidden = !outcome.capped;
+function refreshWodFields() {
+  if (!editor) return;
+  const format = $('#f-wod-format').value;
+  syncEmomRounds();
+  const o = computeWodOutcome();
+  const hasTime = $('#f-wod-min').value !== '' || $('#f-wod-sec').value !== '';
+
+  $('#wod-cap-label').innerHTML = WOD_CAP_LABEL[format] || WOD_CAP_LABEL.other;
+  $('#wod-round-fields').hidden = format !== 'amrap';
+  $('#wod-finish').hidden = !(o.timed && o.capMin > 0);
+  document.querySelectorAll('#wod-finish .seg').forEach((b) => {
+    const on = (b.dataset.capped === '1') === o.capped;
+    b.classList.toggle('is-active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  // Um EMOM antigo pode ter um tempo gravado: nesse caso mostra-se.
+  $('#wod-time-fields').hidden = format === 'amrap' || o.capped || (format === 'emom' && !hasTime);
+  $('#wod-reps-field').hidden = !o.capped;
+  // Num AMRAP as rondas são o resultado, não a prescrição.
+  $('#wod-rounds-planned-field').hidden = format === 'amrap';
+  refreshWodNote();
+}
+
+function refreshWodNote() {
+  const o = computeWodOutcome();
+  const note = $('#wod-outcome-note');
+  note.textContent = wodOutcomeText($('#f-wod-format').value, o);
+  note.hidden = !note.textContent;
+  note.className = 'outcome-note ' + (o.capped ? 'is-capped' : 'is-done');
+}
+
+/* Ao sair do campo do tempo: quem chega ao cap não acabou. */
+function checkWodCap() {
+  const o = computeWodOutcome();
+  if (o.timed && o.capMin > 0 && o.timeSec != null && o.timeSec >= o.capMin * 60) editor.wodCapped = true;
+  refreshWodFields();
+}
+
+function setWodCapped(on) {
+  editor.wodCapped = on;
+  const o = computeWodOutcome();
+  // De volta a "Acabei", um tempo igual ou acima do cap não pode ficar.
+  if (!on && o.timeSec != null && o.timeSec >= o.capMin * 60) { $('#f-wod-min').value = ''; $('#f-wod-sec').value = ''; }
+  refreshWodFields();
 }
 
 function renderGroups() {
@@ -680,38 +727,9 @@ function renderGroups() {
   });
 }
 
-/* Movimentos do WOD: o mesmo banco de exercícios da força, e cada linha
- * mantém o seu próprio dropdown para se poder trocar o movimento depois
- * de adicionado, em vez de ter de apagar a linha e voltar a escolher. */
-function buildExerciseSelect(selectedId, onChange, label) {
-  const sel = document.createElement('select');
-  sel.className = 'wod-move-name';
-  sel.setAttribute('aria-label', label);
-
-  const blank = document.createElement('option');
-  blank.value = '';
-  blank.textContent = '—';
-  sel.appendChild(blank);
-
-  ['barbell', 'dumbbell', 'gymnastics', 'other'].forEach((cat) => {
-    const inCat = exercises.filter((e) => e.category === cat);
-    if (!inCat.length) return;
-    const group = document.createElement('optgroup');
-    group.label = cat;
-    inCat.forEach((e) => {
-      const opt = document.createElement('option');
-      opt.value = e.id;
-      opt.textContent = e.name;
-      group.appendChild(opt);
-    });
-    sel.appendChild(group);
-  });
-
-  sel.value = selectedId || '';
-  sel.addEventListener('change', () => onChange(sel.value || null));
-  return sel;
-}
-
+/* Movimentos do WOD: o mesmo banco de exercícios da força. O nome de cada
+ * linha é um botão que abre a escolha (picker.js), para se poder trocar o
+ * movimento sem apagar a linha. */
 function renderWodMovements() {
   const host = $('#wod-movements');
   host.innerHTML = '';
@@ -719,15 +737,21 @@ function renderWodMovements() {
   wodMovements.forEach((m, i) => {
     const block = document.createElement('div');
     block.className = 'wod-move';
+    block.dataset.move = i;
 
     // Linha de cima: o movimento e o botão de remover.
     const top = document.createElement('div');
     top.className = 'wod-move-top';
 
-    const name = buildExerciseSelect(m.exerciseId, (id) => {
-      m.exerciseId = id;
-      renderWodMovements();   // a unidade muda com o movimento
-    }, 'Movimento ' + (i + 1));
+    const name = document.createElement('button');
+    name.type = 'button';
+    name.className = 'wod-move-name pick-btn';
+    name.textContent = m.exerciseId ? exerciseName(m.exerciseId) : 'Escolher movimento';
+    name.setAttribute('aria-label', 'Movimento ' + (i + 1) + ': ' + name.textContent + '. Trocar');
+    name.addEventListener('click', () => openPicker({
+      title: 'Trocar movimento', selectedId: m.exerciseId,
+      onPick: ([id]) => { m.exerciseId = id; renderWodMovements(); }   // a unidade muda com o movimento
+    }));
 
     const del = document.createElement('button');
     del.type = 'button';
@@ -741,6 +765,14 @@ function renderWodMovements() {
 
     top.appendChild(name);
     top.appendChild(del);
+    // Minuto do EMOM a que pertence, quando os minutos são diferentes.
+    const cycle = (wodMovements.find((x) => x.cycle) || {}).cycle;
+    if (cycle && m.at && m.at.length) {
+      const tag = document.createElement('p');
+      tag.className = 'wod-min-tag';
+      tag.textContent = m.at.length === cycle ? 'Em todos os minutos' : m.at.map((a) => 'Minuto ' + (a + 1)).join(' e ') + ' de cada ' + cycle;
+      block.appendChild(tag);
+    }
     block.appendChild(top);
 
     // Linha de baixo: quantidade na unidade do movimento, carga, e se
@@ -757,7 +789,32 @@ function renderWodMovements() {
     qty.placeholder = 'máx';
     qty.value = m.qty != null ? m.qty : '';
     qty.setAttribute('aria-label', 'Quantidade do movimento ' + (i + 1));
-    qty.addEventListener('input', () => { m.qty = numOrNull(qty.value); });
+    qty.addEventListener('input', () => {
+      m.qty = numOrNull(qty.value);
+      refreshWodNote();
+      delete m.each;   // escrito à mão: deixa de seguir as rondas
+      perRound.hidden = m.qty != null;
+    });
+
+    // Máximo em cada ronda: caixas por ronda em vez de um número só.
+    const perRound = document.createElement('button');
+    perRound.type = 'button';
+    perRound.className = 'link-btn wod-per-round';
+    perRound.textContent = m.perRound ? 'Escrever só o total' : 'Foi ao máximo? Contar ronda a ronda';
+    perRound.hidden = !m.perRound && m.qty != null;
+    perRound.addEventListener('click', () => {
+      if (m.perRound) {
+        if (roundsFilled(m) && !confirm('Apagar as rondas e ficar só com o total?')) return;
+        ['perRound', 'goal', 'of', 'cycle', 'at'].forEach((k) => delete m[k]);
+        m.scheme = null;
+      } else {
+        m.perRound = [];
+        m.of = numOrNull($('#f-wod-rounds-planned').value) || undefined;
+        m.everyRound = false;
+        m.scheme = 'máx';
+      }
+      renderWodMovements();
+    });
 
     const unit = document.createElement('span');
     unit.className = 'wod-move-unit';
@@ -786,42 +843,52 @@ function renderWodMovements() {
       every.setAttribute('aria-pressed', String(m.everyRound));
     });
 
-    bottom.appendChild(qty);
-    bottom.appendChild(unit);
-    bottom.appendChild(kg);
-    bottom.appendChild(every);
+    const machine = machineToggle(m, i);
+    if (machine && m.weightKg == null) {   // numa máquina não há carga: escolhe-se a unidade
+      bottom.classList.add('is-machine');
+      kg.hidden = unit.hidden = true;
+      bottom.appendChild(machine);
+    }
+    if (m.perRound) {
+      bottom.classList.add('is-rounds');
+      bottom.appendChild(kg);
+      block.appendChild(buildRoundsBox(m, i));
+    } else {
+      bottom.insertBefore(qty, bottom.firstChild);
+      bottom.appendChild(unit);
+      bottom.appendChild(kg);
+      bottom.appendChild(every);
+    }
     block.appendChild(bottom);
 
     // Esquema original, quando veio de uma descrição ("12-9-6").
-    if (m.scheme) {
-      const sch = document.createElement('p');
-      sch.className = 'wod-move-scheme';
-      sch.textContent = m.scheme;
-      block.appendChild(sch);
-    }
+    const sch = document.createElement('p');
+    sch.className = 'wod-move-scheme';
+    sch.textContent = m.scheme || '';
+    sch.hidden = !m.scheme || !!m.perRound;
+    block.appendChild(sch);
+    block.appendChild(perRound);
 
     host.appendChild(block);
   });
 
-  const blankRow = document.createElement('div');
-  blankRow.className = 'wod-move is-blank';
-  const blankSel = buildExerciseSelect(null, (id) => {
-    if (!id) return;
-    wodMovements.push({ exerciseId: id, qty: null, weightKg: null, everyRound: true, scheme: null });
-    renderWodMovements();
-  }, 'Adicionar movimento');
-  blankSel.querySelector('option').textContent = '+ Adicionar movimento…';
-  blankRow.appendChild(blankSel);
-  host.appendChild(blankRow);
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'btn-secondary pick-add';
+  add.textContent = '+ Adicionar movimentos';
+  add.addEventListener('click', () => openPicker({
+    title: 'Movimentos do WOD', multi: true,
+    onPick: (ids) => {
+      ids.forEach((id) => wodMovements.push({ exerciseId: id, qty: null, weightKg: null, everyRound: true, scheme: null }));
+      renderWodMovements();
+    }
+  }));
+  host.appendChild(add);
+  if (editor) refreshWodFields();
 }
 
-/* Recarrega tudo o que mostra o catálogo de exercícios. Uma função só:
- * quando eram duas chamadas separadas, bastou uma ficar para trás para o
- * selector do WOD aparecer vazio. */
+/* Redesenha o que mostra nomes do catálogo, quando ele muda. */
 function refreshExercisePickers() {
-  fillExercisePicker();
-  // As linhas do WOD têm o catálogo embutido em cada dropdown, por isso
-  // um movimento criado agora só aparece depois de as redesenhar.
   if ($('#wod-movements')) renderWodMovements();
 }
 
@@ -1001,20 +1068,20 @@ async function saveEditor() {
     const format = $('#f-wod-format').value;
     const isAmrap = (format === 'amrap');
     const outcome = computeWodOutcome();
-    const capped = !isAmrap && outcome.capped;
+    const capped = outcome.capped;
 
     wods.push({
       id: DB.uid(),
       sessionId: session.id,
       name: wodName,
       format: format,
-      timeSec: isAmrap ? null : outcome.timeSec,
+      timeSec: outcome.timeSec,
       capMin: outcome.capMin,
       finished: isAmrap ? true : !capped,
       repsDone: capped ? numOrNull($('#f-wod-repsdone').value) : null,
       rounds: isAmrap ? numOrNull($('#f-wod-rounds').value) : null,
       extraReps: isAmrap ? numOrNull($('#f-wod-extra').value) : null,
-      roundsPlanned: numOrNull($('#f-wod-rounds-planned').value),
+      roundsPlanned: isAmrap ? null : numOrNull($('#f-wod-rounds-planned').value),
       movements: wodMovements
         .filter((m) => m.exerciseId || m.qty != null || m.weightKg != null)
         .map((m) => ({
@@ -1022,7 +1089,8 @@ async function saveEditor() {
           qty: m.qty != null ? m.qty : null,
           weightKg: m.weightKg != null ? m.weightKg : null,
           everyRound: m.everyRound !== false,
-          scheme: m.scheme || null
+          scheme: m.scheme || null,
+          ...wodMoveExtras(m)
         })),
       scaling: wodScaling,
       description: wodDesc
@@ -2704,7 +2772,25 @@ async function maybeAutoBackup() {
 function renderCatalog() {
   const host = $('#catalog-list');
   host.innerHTML = '';
-  exercises.forEach((e) => {
+  const q = $('#cat-search').value.trim();
+  const groups = exGrouped(q ? exSearch(q) : exercises);
+  if (!groups.length) host.innerHTML = '<p class="hint">Nenhum movimento com esse nome.</p>';
+  groups.forEach((g) => {
+    const box = document.createElement('details');
+    box.className = 'catalog-group';
+    box.dataset.group = g.key;
+    box.open = !!q || catalogOpen.has(g.key);
+    box.innerHTML = '<summary>' + escapeHtml(g.label) + ' <small>' + g.items.length + '</small></summary>';
+    box.addEventListener('toggle', () => { if (!q) catalogOpen[box.open ? 'add' : 'delete'](g.key); });
+    host.appendChild(box);
+    g.items.forEach((e) => box.appendChild(catalogRow(e)));
+  });
+}
+
+const catalogOpen = new Set();   // grupos abertos, para não fecharem ao apagar um movimento
+const UNIT_LABELS = { reps: 'repetições', cal: 'calorias', m: 'metros', s: 'segundos' };
+
+function catalogRow(e) {
     const row = document.createElement('div');
     row.className = 'catalog-row';
 
@@ -2714,7 +2800,7 @@ function renderCatalog() {
 
     const cat = document.createElement('span');
     cat.className = 'catalog-cat';
-    cat.textContent = e.category + ' · ' + (e.unit || 'reps');
+    cat.textContent = UNIT_LABELS[e.unit || 'reps'] || e.unit;
 
     const del = document.createElement('button');
     del.type = 'button';
@@ -2726,6 +2812,8 @@ function renderCatalog() {
       if (used > 0) {
         return toast('Tem ' + used + ' séries gravadas. Não pode ser apagado.');
       }
+      const inWods = (await DB.getAllWods()).filter((w) => (w.movements || []).some((m) => m.exerciseId === e.id)).length;
+      if (inWods) return toast('Está em ' + inWods + (inWods === 1 ? ' WOD gravado' : ' WODs gravados') + '. Não pode ser apagado.');
       await DB.deleteExercise(e.id);
       exercises = await DB.getExercises();
       indexExercises();
@@ -2737,8 +2825,7 @@ function renderCatalog() {
     row.appendChild(name);
     row.appendChild(cat);
     row.appendChild(del);
-    host.appendChild(row);
-  });
+    return row;
 }
 
 async function refreshBackupState() {
@@ -2926,35 +3013,21 @@ function bindEvents() {
 
   ['#f-wod-cap', '#f-wod-min', '#f-wod-sec'].forEach((sel) => {
     $(sel).addEventListener('input', refreshWodFields);
+    $(sel).addEventListener('change', checkWodCap);
+  });
+  ['#f-wod-rounds', '#f-wod-extra', '#f-wod-rounds-planned'].forEach((sel) => $(sel).addEventListener('input', refreshWodNote));
+  document.querySelectorAll('#wod-finish .seg').forEach((b) => {
+    b.addEventListener('click', () => setWodCapped(b.dataset.capped === '1'));
   });
 
   document.querySelectorAll('#wod-scaling .seg').forEach((b) => {
     b.addEventListener('click', () => setWodScaling(b.dataset.scaling));
   });
 
-  $('#f-exercise-pick').addEventListener('change', (ev) => {
-    const value = ev.target.value;
-    ev.target.value = '';
-    if (!value) return;
-    if (value === '__new__') {
-      $('#new-exercise').hidden = false;
-      $('#f-new-exercise-name').focus();
-      return;
-    }
-    addGroup(value);
-  });
-
-  $('#btn-create-exercise').addEventListener('click', async () => {
-    const name = $('#f-new-exercise-name').value.trim();
-    if (!name) return toast('Escreve o nome do movimento.');
-    const record = await DB.addExercise(name, $('#f-new-exercise-cat').value, 'reps');
-    exercises = await DB.getExercises();
-    indexExercises();
-    refreshExercisePickers();
-    $('#f-new-exercise-name').value = '';
-    $('#new-exercise').hidden = true;
-    addGroup(record.id);
-  });
+  $('#btn-exercise-pick').addEventListener('click', () => openPicker({
+    title: 'Exercício de força', onPick: ([id]) => addGroup(id)
+  }));
+  $('#cat-search').addEventListener('input', renderCatalog);
 
   // Corpo
   $('#btn-new-body').addEventListener('click', () => openBodyEditor(null));
@@ -3051,6 +3124,7 @@ function bindEvents() {
   bindProgressEvents();
   bindPasteEvents();
   bindBridgeEvents();
+  bindHrEvents();
   bindNutriEvents();
   [['#p-diet-train', 'dietKcalTrain'], ['#p-diet-rest', 'dietKcalRest'],
    ['#p-maint-train', 'maintKcalTrain'], ['#p-maint-rest', 'maintKcalRest']].forEach(([sel, key]) => {
