@@ -322,6 +322,15 @@ function wodMoveBlank(m) {
   return Object.assign({}, m, x);
 }
 
+/* Num treino-modelo, "4 × 20\" máx" ou "30\" máx" por ronda: em vez de um
+ * total, a app pede quantas fizeste em cada série (podes deixar em branco). */
+function wodAskRounds(m, rounds) {
+  if (m.qty != null || m.perRound) return m;
+  const t = String(m.scheme || '').match(/(?:(\d+) × )?\d+" máx$/);
+  const n = t && (t[1] ? Number(t[1]) : m.everyRound !== false ? rounds : null);
+  return n > 1 ? Object.assign({}, m, { perRound: [], of: n, everyRound: false, scheme: 'máx' }) : m;
+}
+
 const wodRoundsAuto = (moves) => moves.some((m) => m.goal && m.perRound && !m.cycle);
 const roundsSum = (m) => m.perRound.reduce((a, v) => a + (v || 0), 0);
 
@@ -378,7 +387,7 @@ function buildRoundsBox(m, index) {
   if (m.cycle && m.at && m.at.length > 1 && m.at.length <= 4) {
     cells.style.gridTemplateColumns = 'repeat(' + m.at.length + ', 1fr)';
     cells.insertAdjacentHTML('beforebegin', '<div class="wr-cols" style="grid-template-columns:' + cells.style.gridTemplateColumns + '">' + m.at.map((a) => {
-      const before = wodMovements.filter((o) => o !== m && o.at && o.at.includes(a)).map((o) => (o.each ? o.each + ' ' : '') + exerciseName(o.exerciseId));
+      const before = wodMovements.filter((o) => o !== m && o.at && o.at.includes(a)).map((o) => (o.each ? o.each + ' ' + (exerciseUnit(o.exerciseId) === 'reps' ? '' : UNITS[exerciseUnit(o.exerciseId)] + ' ') : '') + exerciseName(o.exerciseId));
       return '<span>' + (before.length ? 'depois de ' + escapeHtml(before.join(' + ')) : 'minuto ' + (a + 1)) + '</span>';
     }).join('') + '</div>');
   }

@@ -93,6 +93,17 @@ function secChip(d) {
   return '<span class="dchip ' + (r < 0 ? 'is-good' : 'is-bad') + '">' + (r < 0 ? '−' : '+') + fmtClock(Math.abs(r)) + '</span>';
 }
 
+/* Pausas de uma corrida por séries, em segundos: '10 × 200 m, rest 45"' são
+ * 450 s. Lê-se do esquema de cada movimento. */
+function runRest(wods) {
+  let rest = 0;
+  wods.forEach((w) => (w.movements || []).forEach((m) => {
+    const t = String(m.scheme || '').match(/(\d+) × \d+ m\b\D*(\d+)(["'])/);
+    if (t) rest += Number(t[1]) * Number(t[2]) * (t[3] === "'" ? 60 : 1);
+  }));
+  return rest;
+}
+
 function runInfo(r) {
   let dist = 0, time = null;
   r.wods.forEach((w) => {
@@ -102,8 +113,14 @@ function runInfo(r) {
   const approx = time == null;
   if (approx && r.dur) time = r.dur * 60;   // sem tempo no WOD, a duração da sessão
   if (!dist || !time) return null;
+  // Por séries: tira as pausas do tempo. Se o que sobra não é um ritmo possível
+  // (menos de 2:30/km), é porque anotaste só o tempo a correr.
+  let rest = runRest(r.wods);
+  const series = rest > 0;
+  if (rest && (time - rest) / (dist / 1000) < 150) rest = 0;
+  time -= rest;
   return {
-    r, dist, time, approx,
+    r, dist, time, approx, series, rest,
     pace: time / (dist / 1000),
     // Riegel: T2 = T1 × (D2/D1)^1,06. Compara corridas de distâncias diferentes.
     eq5k: time * Math.pow(5000 / dist, 1.06),
@@ -114,11 +131,14 @@ function runInfo(r) {
 function runCardHtml(runs) {
   const list = runs.map(runInfo).filter(Boolean).sort((a, b) => b.r.s.date.localeCompare(a.r.s.date));
   if (!list.length) return '';
-  const real5k = list.filter((x) => x.is5k);
+  // O 5 km e o equivalente só saem de corridas seguidas: com pausas pelo meio
+  // corre-se mais depressa do que se aguentava.
+  const cont = list.filter((x) => !x.series);
+  const real5k = cont.filter((x) => x.is5k);
   const best5k = real5k.length ? real5k.reduce((b, x) => (x.time < b.time ? x : b)) : null;
-  const bestEq = list.reduce((b, x) => (x.eq5k < b.eq5k ? x : b));
-  const last = list[0];
-  const prev3 = list.slice(1, 4);
+  const bestEq = cont.length ? cont.reduce((b, x) => (x.eq5k < b.eq5k ? x : b)) : null;
+  const last = list[0], lastC = cont[0];
+  const prev3 = cont.slice(1, 4);
   const prevEq = prev3.length ? prev3.reduce((a, x) => a + x.eq5k, 0) / prev3.length : null;
 
   const today = todayISO();
@@ -126,7 +146,8 @@ function runCardHtml(runs) {
   const cur = list.filter((x) => x.r.s.date >= a0), prev = list.filter((x) => x.r.s.date >= b0 && x.r.s.date <= b1);
   const km = (l) => l.reduce((a, x) => a + x.dist, 0) / 1000;
   const pace = (l) => (l.length ? l.reduce((a, x) => a + x.time, 0) / km(l) : null);
-  const pNow = pace(cur), pPrev = pace(prev);
+  const steady = (l) => l.filter((x) => !x.series);
+  const pNow = pace(steady(cur)), pPrev = pace(steady(prev));
   const stat = (label, val, chip) => '<div class="cstat"><span>' + label + '</span><b>' + val + '</b>' + chip + '</div>';
   const summary = '<div class="cstats">' +
     stat('Corridas', cur.length, deltaChip(cur.length - prev.length, '', 'up', 0)) +
@@ -136,28 +157,30 @@ function runCardHtml(runs) {
     '</div>';
 
   condCache['kind-corrida'] = {
-    pts: list.slice(0, 20).reverse().map((x) => ({ x: x.r.s.date, y: x.pace })),
+    pts: cont.slice(0, 20).reverse().map((x) => ({ x: x.r.s.date, y: x.pace })),
     format: (v) => fmtPace(v)
   };
 
   const rowsHtml = list.slice(0, 15).map((x) =>
     '<div class="crow"><div class="crow-main"><b>' + kgTxt(x.dist / 1000, 2) + ' km em ' + fmtClock(x.time) + (x.approx ? ' ≈' : '') + '</b>' +
-    '<span>' + prettyDate(x.r.s.date).toLowerCase() + ' · ' + fmtPace(x.pace) +
+    '<span>' + prettyDate(x.r.s.date).toLowerCase() + ' · ' + fmtPace(x.pace) + (x.series ? ' a correr' + (x.rest ? ', sem ' + Math.round(x.rest / 60) + ' min de pausas' : '') : '') +
     (x.r.pct ? ' · ' + Math.round(x.r.pct) + '% FCmáx' : '') + (x.r.rpe ? ' · RPE ' + x.r.rpe : '') + '</span></div>' +
-    '<div class="crow-val"><span class="crow-idx">' + fmtClock(x.eq5k) + '</span><span class="dchip is-flat">5 km eq.</span></div></div>'
+    '<div class="crow-val">' + (x.series ? '<span class="dchip is-flat">séries</span>'
+      : '<span class="crow-idx">' + fmtClock(x.eq5k) + '</span><span class="dchip is-flat">5 km eq.</span>') + '</div></div>'
   ).join('');
 
   return xcard({
     id: 'kind-corrida', cls: 'xc-kind', icon: 'trend',
     title: 'Corrida',
-    meta: list.length + (list.length === 1 ? ' corrida' : ' corridas') + ' · ' + (best5k ? 'melhor 5 km' : 'melhor 5 km equivalente'),
-    value: fmtClock(best5k ? best5k.time : bestEq.eq5k), unit: best5k ? '5 km' : '5 km eq.',
-    chip: prevEq ? secChip(last.eq5k - prevEq) : '',
+    meta: list.length + (list.length === 1 ? ' corrida' : ' corridas') + ' · ' + (best5k ? 'melhor 5 km' : bestEq ? 'melhor 5 km equivalente' : 'ritmo da última, por séries'),
+    value: fmtClock(best5k ? best5k.time : bestEq ? bestEq.eq5k : last.pace), unit: best5k ? '5 km' : bestEq ? '5 km eq.' : '/km',
+    chip: prevEq ? secChip(lastC.eq5k - prevEq) : '',
     summary: summary + '<div class="cmini">Última: <b>' + kgTxt(last.dist / 1000, 2) + ' km em ' + fmtClock(last.time) + '</b> · ' +
-      fmtPace(last.pace) + ' · 5 km eq. ' + fmtClock(last.eq5k) + (prevEq ? ' vs média das 3 anteriores ' + secChip(last.eq5k - prevEq) : '') + '</div>',
-    body: '<div class="xc-chart" data-chart-host></div><p class="xc-cap">Ritmo por km (mais baixo = mais rápido)</p>' + rowsHtml +
+      fmtPace(last.pace) + (last.series ? ' a correr, por séries' : ' · 5 km eq. ' + fmtClock(last.eq5k) + (prevEq ? ' vs média das 3 anteriores ' + secChip(last.eq5k - prevEq) : '')) + '</div>',
+    body: '<div class="xc-chart" data-chart-host></div><p class="xc-cap">Ritmo por km nas corridas seguidas (mais baixo = mais rápido)</p>' + rowsHtml +
       '<p class="hint">5 km equivalente: o tempo que farias em 5 km ao mesmo esforço (fórmula de Riegel). Serve para comparar ' +
-      'uma corrida de 3 ou 8 km com o teu 5 km. ≈ = sem o tempo da corrida, usa a duração da sessão.</p>'
+      'uma corrida de 3 ou 8 km com o teu 5 km. ≈ = sem o tempo da corrida, usa a duração da sessão. ' +
+      'Nas corridas por séries as pausas saem do tempo e não contam para o 5 km.</p>'
   });
 }
 
@@ -324,7 +347,7 @@ function weekLiftRecord(byEx, mon, sun) {
 }
 
 function weekRunRecord(rows, mon, sun) {
-  const runs = rows.filter((r) => r.kind === 'corrida').map(runInfo).filter(Boolean);
+  const runs = rows.filter((r) => r.kind === 'corrida').map(runInfo).filter((x) => x && !x.series);
   const inW = runs.filter((x) => x.r.s.date >= mon && x.r.s.date <= sun);
   const before = runs.filter((x) => x.r.s.date < mon);
   if (!inW.length || !before.length) return null;

@@ -218,7 +218,7 @@ async function applyPreset(id) {
   $('#f-wod-cap').value = p.capMin != null ? p.capMin : '';
   $('#f-wod-rounds-planned').value = p.roundsPlanned != null ? p.roundsPlanned : '';
   $('#f-wod-desc').value = p.description || '';
-  wodMovements = p.movements.map((m) => ({
+  wodMovements = p.movements.map((m) => wodAskRounds(m, p.roundsPlanned)).map((m) => ({
     exerciseId: exerciseIdByName(m.name),
     qty: m.qty != null ? m.qty : null,
     weightKg: m.weightKg != null ? m.weightKg : null,
@@ -257,7 +257,7 @@ async function savePresetFromEditor() {
     capMin: numOrNull($('#f-wod-cap').value),
     description: $('#f-wod-desc').value.trim(),
     movements: moves.map(wodMoveBlank).map((m) => ({
-      name: exerciseName(m.exerciseId),
+      name: exerciseRawName(m.exerciseId),
       qty: m.qty != null ? m.qty : null,
       weightKg: m.weightKg != null ? m.weightKg : null,
       everyRound: m.everyRound !== false,

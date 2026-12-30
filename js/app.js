@@ -2,7 +2,7 @@
  * Toda a persistência passa pelo objecto DB definido em db.js.
  * Os gráficos passam pelo objecto Chart definido em chart.js. */
 
-const APP_VERSION = 'v37';
+const APP_VERSION = 'v38';
 
 /* A unidade de cada movimento é o que permite somar e comparar entre WODs.
  * Sem ela, "400" tanto são metros de corrida como repetições. */
@@ -370,8 +370,16 @@ function buildRail(dateISO) {
   return rail;
 }
 
-function exerciseName(id) {
+/* Nome tal como está gravado ("Row Cals"). */
+function exerciseRawName(id) {
   return exercisesById[id] ? exercisesById[id].name : 'Movimento removido';
+}
+
+/* Nome para mostrar: numa máquina a unidade já aparece ao lado, por isso
+ * "Row Cals" e "Row Meters" leem-se "Row". */
+function exerciseName(id) {
+  const mc = machineOf(exercisesById[id]);
+  return mc ? mc.base : exerciseRawName(id);
 }
 
 const SCALING_LABELS = { rxplus: 'Rx+', rx: 'Rx', scaled: 'Scaled' };
@@ -504,7 +512,9 @@ function groupSets(sets) {
       reps: s.reps,
       weightKg: s.weightKg,
       warmup: !!s.warmup,
-      isMax: !!s.isMax
+      isMax: !!s.isMax,
+      scheme: s.scheme || null,   // "1.1.1 + 1 Jerk"
+      cx: s.cx || null            // séries do mesmo complexo, em movimentos diferentes
     });
   });
   return groups;
@@ -693,6 +703,12 @@ function renderGroups() {
     pctRow.appendChild(pctInput);
     pctRow.appendChild(pctHint);
     el.appendChild(pctRow);
+    if (group.range) {   // "75% = 75 kg · 80% = 80 kg", quando o treino colado traz um intervalo
+      const r = document.createElement('p');
+      r.className = 'group-range';
+      r.textContent = group.range;
+      el.appendChild(r);
+    }
 
     group.sets.forEach((set, si) => el.appendChild(buildSetRow(group, gi, set, si)));
 
@@ -714,8 +730,16 @@ function renderGroups() {
     repeat.textContent = 'Repetir última';
     repeat.addEventListener('click', () => {
       const last = group.sets[group.sets.length - 1];
+      if (last && last.cx) {   // um complexo repete-se inteiro
+        const cx = DB.uid();
+        editor.groups.forEach((g) => {
+          const s = g.sets.find((x) => x.cx === last.cx);
+          if (s) g.sets.push(Object.assign({}, s, { cx, isMax: false }));
+        });
+        return renderGroups();
+      }
       group.sets.push(last
-        ? { reps: last.reps, weightKg: last.weightKg, warmup: last.warmup }
+        ? { reps: last.reps, weightKg: last.weightKg, warmup: last.warmup, scheme: last.scheme || null }
         : { reps: null, weightKg: null, warmup: false });
       renderGroups();
     });
@@ -901,7 +925,7 @@ function movementsText(w) {
     // A quantidade manda; o esquema é uma nota ao lado. Antes o esquema
     // substituía o número e escondia "20 m" por trás de "cada lado".
     if (m.qty != null) parts.push(m.qty + (unit === 'reps' ? '' : ' ' + UNITS[unit]));
-    else parts.push(m.scheme ? '' : 'máx');
+    else parts.push(m.scheme ? '' : 'máx' + (machineOf(exercisesById[m.exerciseId]) ? ' ' + UNITS[unit] : ''));
     parts.push(m.exerciseId ? exerciseName(m.exerciseId) : 'movimento');
     if (m.weightKg != null) parts.push('@ ' + m.weightKg + ' kg');
     if (m.scheme) parts.push('(' + m.scheme + ')');
@@ -938,6 +962,7 @@ function buildSetRow(group, gi, set, si) {
   reps.setAttribute('aria-label', 'Repetições da série ' + (si + 1));
   reps.addEventListener('input', () => {
     set.reps = numOrNull(reps.value);
+    if (set.scheme) { set.scheme = null; note.remove(); }   // mudaste as reps: a nota já não vale
     syncMax();
   });
 
@@ -959,9 +984,25 @@ function buildSetRow(group, gi, set, si) {
     pct.className = 'set-pct' + (p != null ? ' band-' + (bandFromPct(p) || 'none') : '');
   }
   kg.addEventListener('input', () => {
+    const before = set.weightKg;
     set.weightKg = numOrNull(kg.value);
     syncPct();
+    // A barra do complexo é a mesma: a carga segue para o outro movimento,
+    // a não ser que lá tenhas escrito uma diferente.
+    if (set.cx) {
+      document.querySelectorAll('#groups input[data-cx="' + CSS.escape(set.cx) + '"]').forEach((o) => {
+        if (o !== kg && (o.value === '' || numOrNull(o.value) === before)) { o.value = kg.value; o.dispatchEvent(new Event('follow')); }
+      });
+    }
   });
+  if (set.cx) {
+    kg.dataset.cx = set.cx;
+    kg.addEventListener('follow', () => { set.weightKg = numOrNull(kg.value); syncPct(); });
+  }
+  const note = document.createElement('p');
+  note.className = 'set-scheme';
+  const above = group.sets[si - 1];
+  note.textContent = set.scheme && !(above && above.scheme === set.scheme) ? set.scheme : '';
   syncPct();
 
   const warm = document.createElement('button');
@@ -1015,6 +1056,7 @@ function buildSetRow(group, gi, set, si) {
   row.appendChild(warm);
   row.appendChild(max);
   row.appendChild(del);
+  if (note.textContent) row.appendChild(note);
   return row;
 }
 
@@ -1054,7 +1096,9 @@ async function saveEditor() {
         weightKg: s.weightKg != null ? s.weightKg : 0,
         warmup: !!s.warmup,
         // Só um single pode ser RM; um aquecimento nunca é.
-        isMax: !!s.isMax && s.reps === 1 && !s.warmup
+        isMax: !!s.isMax && s.reps === 1 && !s.warmup,
+        ...(s.scheme ? { scheme: s.scheme } : {}),
+        ...(s.cx ? { cx: s.cx } : {})
       });
     });
   });
@@ -2796,7 +2840,7 @@ function catalogRow(e) {
 
     const name = document.createElement('span');
     name.className = 'catalog-name';
-    name.textContent = e.name;
+    name.textContent = exerciseName(e.id);
 
     const cat = document.createElement('span');
     cat.className = 'catalog-cat';
