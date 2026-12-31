@@ -38,14 +38,17 @@ const WP_ALIASES = [
   ['(?:' + WP_KB + ' ?swings?|american swings?|russian swings?)', 'Kettlebell Swing'],
   ['(?:' + WP_KB + ' )?goblet squats?', 'Goblet Squat'],
   ["farmer'?s? (?:carry|carries|walks?)", 'Farmers Carry'],
+  ["(?:" + WP_DB + " )?farmer'?s? (?:carry )?walking lunges?", 'Dumbbell Walking Lunge', 'dumbbell', 'm'],
+  ['reverse lunges? (?:with )?' + WP_DB, 'Dumbbell Reverse Lunge'],
   // Ginástica
   ['strict (?:pull ?ups?)', 'Strict Pull Up', 'gymnastics'], ['(?:kipping |butterfly )?pull ?ups?', 'Pull-up'],
   ['(?:chest to bars?|chest 2 bar|c2b|ctb)(?: pull ?ups?)?', 'Chest to Bar'],
-  ['(?:bar muscle ?ups?|bmu|ring ?/ ?bar muscle ?ups?|bar ?/ ?ring muscle ?ups?)', 'Bar Muscle-up'],
-  ['(?:ring muscle ?ups?|rmu)', 'Ring Muscle-up'], ['muscle ?ups?', 'Muscle-up'],
+  ['(?:bar muscle ?ups?|bmu|bar mus?|ring ?/ ?bar muscle ?ups?|bar ?/ ?ring muscle ?ups?)', 'Bar Muscle-up'],
+  ['(?:ring muscle ?ups?|rmu|ring mus?)', 'Ring Muscle-up'], ['(?:muscle ?ups?|mus?)', 'Muscle-up'],
   ['(?:toes? to(?: bar)?|toes 2 bar|t2b|ttb)', 'Toes to Bar'],
   ['(?:hand ?stand push ?ups?|hspu)', 'Handstand Push-up'], ['(?:hand ?stand walks?|hsw)', 'Handstand Walk'],
-  ['ring dips?', 'Ring Dip'], ['hand ?release push ?ups?', 'Hand-Release Push-up', 'other'],
+  ['strict ring dips?', 'Strict Ring Dip', 'gymnastics'], ['ring dips?', 'Ring Dip'],
+  ['strict (?:hand ?stand push ?ups?|hspu)', 'Strict Handstand Push-up', 'gymnastics'], ['hand ?release push ?ups?', 'Hand-Release Push-up', 'other'],
   ['pike push ?ups?', 'Pike Push-up', 'other'], ['push ?ups?', 'Push-up'],
   ['hol+ow rocks?', 'Hollow Rock'], ['(?:inverted )?chinese planks?', 'Chinese Plank'],
   ['side planks?', 'Side Plank', 'gymnastics', 's'], ['planks?', 'Plank', 'other'],
@@ -76,7 +79,7 @@ const WP_ALIASES = [
   ['(?:row erg|rowing|rower|row|remo)', 'm:Row Meters|c:Row Cals'],
   ['(?:ski ?erg|ski)', 'm:Ski Meters|c:Ski Cals'],
   ['(?:echo ?/ ?assault bikes?|assault ?/ ?echo bikes?|echo ?bikes?|assault ?bikes?|air ?bikes?)', 'm:Echo Bike Meters|c:Echo Bike Cals'],
-  ['(?:bike ?erg|erg ?bike|c2 bike)', 'm:Erg Meters|c:Erg Cals'], ['(?:any erg|ergs?)', 'm:Erg Meters|c:Erg Cals']
+  ['(?:bike ?erg|erg ?bike|c2 bike|bikes?)', 'm:Erg Meters|c:Erg Cals'], ['(?:any erg|ergs?)', 'm:Erg Meters|c:Erg Cals']
 ];
 
 const WP_BAR_COUNT = WP_ALIASES.findIndex((a) => a[1] === 'Dumbbell Snatch');   // os de barra vêm primeiro
@@ -96,11 +99,31 @@ function wpNormalize(text) {
     .replace(/[ΤτΟοΙΑαΕΡρ]/g, (c) => ({ 'Τ': 'T', 'τ': 't', 'Ο': 'O', 'ο': 'o', 'Ι': 'I', 'Α': 'A', 'α': 'a', 'Ε': 'E', 'Ρ': 'P', 'ρ': 'p' }[c]))
     .replace(/[’‘´`]/g, "'").replace(/[“”″]/g, '"').replace(/[–—−]/g, '-').replace(/×/g, 'x')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/slam\. ?ball/g, 'slam ball').replace(/\b4 time\b/g, 'for time')
     .replace(/([a-z])-(?=[a-z])/g, '$1 ').replace(/\bmx\b/g, 'max').replace(/\brepts?\b/g, 'reps')
     .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty)\b(?! ?arm)/g, (w) => String(WP_NUMWORDS[w]))
     .replace(/(\d)\s*mm\s*\/\s*\d+\s*ff(\s*\/\s*\d+\s*mf)?/g, '$1')
     .replace(/\be(\d)mom\s*(?:x|for|:)?\s*(\d+)/g, 'every $1 minutes for $2 minutes')
     .replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n');
+}
+
+/* Letras trocadas, a mais ou a menos ("handsatnd"). Só palavras de treino com
+ * 5 letras ou mais, e nunca uma que já exista no teu catálogo. */
+const WP_WORDS = ('squat squats deadlift deadlifts clean cleans snatch snatches press presses thruster thrusters cluster clusters burpee burpees ' +
+  'handstand muscle double unders lunge lunges walking reverse farmer farmers carry kettlebell kettlebells dumbbell dumbbells swing swings ' +
+  'climb climbs chest strict jumps overhead shoulder bench front power goblet plank planks sprint running rowing calories calorie meters metres ' +
+  'rounds round minutes minute seconds second between barbell broad release extension extensions').split(' ');
+function wpTypo(a, b) {   // 1 = uma letra trocada de sítio, a mais, a menos ou (em palavras longas) errada
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  const x = a.slice(i), y = b.slice(i);
+  if (a.length === b.length) return (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2)) || (a.length > 6 && x.slice(1) === y.slice(1));
+  return x.length > y.length ? x.slice(1) === y : x === y.slice(1);
+}
+function wpFixTypos(t, catalog) {
+  const known = new Set(WP_WORDS.concat((catalog || []).join(' ').toLowerCase().split(/[^a-z]+/)));
+  return t.replace(/[a-z]{5,}/g, (w) => (known.has(w) ? w : WP_WORDS.find((k) => wpTypo(w, k)) || w));
 }
 
 const wpNum = (s) => Number(String(s).replace(',', '.'));
@@ -136,12 +159,18 @@ function wpFormat(t) {
   let m;
   const out = { format: 'forTime', capMin: null, rounds: null, interval: false, guessed: false };
   if ((m = t.match(new RegExp(WP_CAP_AFTER))) || (m = t.match(new RegExp(WP_CAP_BEFORE)))) out.capMin = Number(m[1]);
+  out.timeCap = out.capMin;
   const hasCap = new RegExp(WP_CAP_WORD).test(t);
   if (new RegExp(WP_AMRAP).test(t)) {
     out.format = 'amrap';
     m = t.match(/amrap *(?:de|in|of|em)? *[:(-]* *(\d+)(?!\d| ?(?:cals?|reps?|x|m|km|kg)\b)/) || t.match(/amrap\s+(\d+) ?(?:min|')/) || t.match(/(\d+) *(?:min(?:ute|uto)?s?|')? *amrap/) ||
       t.match(new RegExp(WP_AMRAP + '[^\\n]*? (?:in|em) (\\d+)')) || t.match(new RegExp('(\\d+) ?(?:min\\w*|\')[^\\n\\d]*' + WP_AMRAP));
     if (m) out.capMin = Number(m[1]);
+    // "Against a 4 minute clock … repeat for a second and third set"
+    if (!m && (m = t.match(/against an? (\d+) ?min/))) out.capMin = Number(m[1]);
+    const ord = { second: 2, '2nd': 2, third: 3, '3rd': 3, fourth: 4, '4th': 4, fifth: 5, '5th': 5 };
+    const many = (t.match(/\b(?:second|2nd|third|3rd|fourth|4th|fifth|5th)\b(?=[^\n]*\b(?:sets?|rounds?|time)\b)/g) || []).map((x) => ord[x]);
+    if (many.length && out.capMin) { out.sets = Math.max(...many); out.each = out.capMin; out.capMin *= out.sets; out.goOn = /where you (?:left|finish|stop)|onde (?:parou|paraste|parast)/.test(t); }
   } else if (/against an? \d+|every \d+(?:[.:]\d+)? ?min[^\n]* for \d+|\d+ ?(?:sec\w*|s|") of max|max cals?\b[^]*rest \d/.test(t)) {
     out.format = 'other'; out.interval = true;
   } else if (/\bemom\b|every minute/.test(t)) {
@@ -170,7 +199,7 @@ function wpAliases(catalog) {
 /* ---------- Força antes do WOD ---------- */
 
 /* "1.1.1" são 3 repetições na mesma série, com uma pausa curta entre elas. */
-const WP_CLUSTER = /(?<![\d.,])\d{1,2}(?:\.\d{1,2}){2,}(?![\d.]| ?(?:kgs?|%|k?m)\b)|(?<=\dx ?|\d x ?)(\d)\.\1(?![\d.]| ?(?:kgs?|%|k?m\b|min))|(?<![\d.,])(\d)\.\2(?= ?@? ?\d{2,3}(?:[.,]\d)? ?(?:kgs?\b|%))/g;
+const WP_CLUSTER = /(?<![\d.,])\d{1,2}(?:\.\d{1,2}){2,}(?![\d.]| ?(?:kgs?|%|k?m)\b)|(?<=(?:^|[\s\d])x ?)(\d)\.\1(?![\d.]| ?(?:kgs?|%|k?m\b|min))|(?<![\d.,])(\d)\.\2(?= ?@? ?\d{2,3}(?:[.,]\d)?(?: ?- ?\d{2,3})? ?(?:kgs?\b|%))/g;
 const wpDots = (t) => t.split('.').reduce((a, b) => a + Number(b), 0);
 function wpClusters(l) {
   let txt = null;
@@ -258,7 +287,7 @@ function wpUnfold(l, aliases) {
 /* "200 m entre rondas" e "200 m a seguir a cada ronda" são corrida, mesmo sem
  * a palavra. Escreve "run" no texto e devolve onde estão essas quantidades. */
 function wpBetween(full, aliases) {
-  const REL = /\b(?:(in ?between|between|entre)(?: (?:the|as|cada|each|every|all|todas))* (?:rounds?|rondas?)|(?:after|before|depois|apos|a seguir|antes|no fim|no final|(?:at )?(?:the )?(?:end|start) of)(?:\/(?:antes|depois|after|before))?(?: (?:a|de|da|the))*(?: (?:each|every|cada))? (?:round|ronda))\b/g;
+  const REL = /\b(?:(in ?between|between|entre)(?: (?:the|as|cada|each|every|all|todas))* (?:rounds?|rondas?)|(?:after|before|depois|apos|a seguir|antes|no fim|no final|(?:at )?(?:the )?(?:end|start) of|start(?= (?:every|each))|comeca(?:r)?(?= cada))(?:\/(?:antes|depois|after|before))?(?: (?:a|de|da|the))*(?: (?:each|every|cada))? (?:round|ronda))\b/g;
   const METRES = /(\d+(?:[.,]\d+)?) ?(?:mts?|metros?|meters?|km|m)(?![a-z])/g;
   const UNITS_AFTER = /^ ?(?:mts?|metros?|meters?|km|m)(?![a-z])/;
   const CHUNK = /[;\n]|,(?!\d)|\+/g;
@@ -409,10 +438,12 @@ function wpReadStrength(lines, aliases, loose) {
   }
   const info = lines.slice(0, end).map((line) => {
     // "3 x 10 80kg + 10 pull ups": a carga passa para o fim, para o "+" ficar entre repetições.
-    const l = line.replace(/(\d) *@? *\b(\d{2,3}(?:[.,]5)? ?(?:kgs?\b|%)) *\+ *([^%\n]*)$/, (x, a, load, rest) => (/kg/.test(rest) ? x : a + ' + ' + rest + ' ' + load));
+    // "80+%", "85 +%" e "95%+" são "essa percentagem ou mais"; "Set 2:" é só o número da série.
+    const plus = /\d ?(?:\+ ?%|% ?\+(?! ?\d))/.test(line);
+    const l = line.replace(/(\d) ?(?:\+ ?%|% ?\+(?! ?\d))/g, '$1%').replace(/^\s*(?:set|serie) ?\d+ ?[:.)-] ?/, '').replace(/(\d) *@? *\b(\d{2,3}(?:[.,]5)? ?(?:kgs?\b|%)) *\+ *([^%\n]*)$/, (x, a, load, rest) => (/kg/.test(rest) ? x : a + ' + ' + rest + ' ' + load));
     const hits = /^\*/.test(l) ? [] : wpScan(l, aliases);
     const set = /^\*/.test(l) ? null : wpSetLine(l, hits);
-    return { l, hits, set };
+    return { l, hits, set, plus };
   });
   const lift = (h) => (h && !/^m:/.test(h.al.name) && h.al.name !== 'Run' && !WP_HOLDS.test(h.al.name) ? h.al : null);
   const isBar = wpIsBar;
@@ -424,6 +455,9 @@ function wpReadStrength(lines, aliases, loose) {
   let times = 1, warm = false;
   info.forEach((x, i) => {
     const ev = x.l.match(/every (\d+(?:[.:]\d+)?) ?min\w*,? (?:for |(x) ?)?(\d+)(?: ?(sets?|rounds?|series))?/);
+    // "Every 90 seconds, for 6 minutes (4 sets of):"
+    const es = !ev && x.l.match(/every (\d+) ?(?:sec\w*|s\b|")[^\n]*?(?:for|x) ?(\d+)(?: ?(min\w*|sets?|rounds?|series))?(?:\D*(\d+) ?(?:sets?|rounds?|series))?/);
+    if (es) times = es[4] ? Number(es[4]) : /^min/.test(es[3] || '') ? Math.max(1, Math.round((Number(es[2]) * 60) / Number(es[1]))) : Number(es[2]);
     const only = x.l.match(/^\W*(\d{1,2}) ?(?:x|sets?|series)(?: (?:of|de))?\W*$/);
     if (only) times = Number(only[1]);   // "5 sets:" por cima do complexo
     // "1.1.1" e "1.1.1 + 1 jerk"
@@ -475,10 +509,11 @@ function wpReadStrength(lines, aliases, loose) {
       x.set.sets.forEach((y, k) => {
         const set = Object.assign({}, y);
         if (cx) set.reps = p.n;
+        if (x.plus && set.pct) set.plus = true;
         if (parts.length > 1) {
           set.scheme = j ? (cx.bar ? 'no complexo com ' : 'em superset com ') + al.name : whole;
           if (cx.bar) { set.cx = i + '-' + k; if (j) set.lead = al.name; }
-          else if (j) { set.pct = set.kg = null; delete set.pcts; }   // superset: a carga é só do primeiro
+          else if (j) { set.pct = set.kg = null; delete set.pcts; delete set.plus; }   // superset: a carga é só do primeiro
         } else if (/\./.test(p.txt || '')) set.scheme = p.txt;
         g.sets.push(set);
       });
@@ -494,16 +529,51 @@ function wpReadGoal(full, aliases) {
   while ((m = re.exec(full))) {
     const mv = wpReadSegment(m[1], aliases, [])[0];
     if (mv && mv.qty > 0 && !mv.scheme) {
-      return { mv, rest: full.slice(0, m.index) + ' '.repeat(m[0].length) + full.slice(m.index + m[0].length) };
+      const lim = m[0].match(/\b(?:or|ou|max|cap)\b\D{0,8}(\d+) ?min/);
+      return { mv, capMin: lim ? Number(lim[1]) : null, rest: full.slice(0, m.index) + ' '.repeat(m[0].length) + full.slice(m.index + m[0].length) };
     }
   }
   return null;
 }
 
+/* "1 / 1.2 / 1.2.3 …": rondas cumulativas, cada uma acrescenta o exercício
+ * seguinte. Devolve as linhas sem esse desenho, ou null se não for o caso. */
+function wpLadder(lines) {
+  const step = (l) => /^\d+(?:\.\d+)*\.?$/.test(l) && l.replace(/\.$/, '').split('.').every((n, i) => Number(n) === i + 1);
+  if (!lines.includes('1.2') || !lines.includes('1.2.3')) return null;
+  return lines.filter((l) => !step(l) && !/^[.… ]{2,}$/.test(l));
+}
+
+/* Partes seguidas ("EMOM … followed by 2 rounds of …"): cada movimento conta as
+ * suas rondas; se as partes forem iguais, juntam-se numa só lista. */
+function wpJoinParts(moves, per) {
+  const out = [];
+  moves.forEach((mv) => {
+    const n = mv.everyRound ? per[mv.seg] : 1;
+    const same = mv.qty != null && !mv.scheme && out.find((o) => o.name === mv.name && o.q === mv.qty && o.weightKg === mv.weightKg && !o.scheme);
+    if (same) same.n += n;
+    else out.push(Object.assign(mv, { q: mv.qty, n }));
+  });
+  const N = out.length && out[0].n;
+  const equal = N > 1 && out.every((o) => o.n === N && o.q != null);
+  out.forEach((o) => {
+    if (!equal && o.q != null && o.n > 1) { o.scheme = (o.scheme || o.q) + ' × ' + o.n; o.qty = o.q * o.n; }
+    if (!equal) o.everyRound = false;
+    delete o.q; delete o.n;
+  });
+  moves.splice(0, moves.length, ...out);
+  return equal ? N : null;
+}
+
 function parseWodText(text, catalog) {
   const original = String(text || '').trim();
   const notes = [], unknown = [];
-  const lines = wpNormalize(original).split('\n');
+  let lines = wpFixTypos(wpNormalize(original), catalog).split('\n');
+  const ladder = wpLadder(lines);
+  if (ladder) lines = ladder;
+  // Um nome entre aspas numa linha só dele é o nome do WOD.
+  const quoted = original.split('\n').map((l) => l.trim().match(/^["“”]([^"“”]{3,60})["“”]$/)).find(Boolean);
+  if (quoted) { const q = wpNormalize(quoted[1]); lines = lines.map((l) => (l.replace(/"/g, '').trim() === q ? '' : l)); }
 
   // Só interessa a parte de condicionamento: depois do último título dela.
   const isTitle = (l) => /^[^\d]*\b(definition|conditioning|metcon|wod|intervals)\W*$/.test(l) &&
@@ -530,7 +600,9 @@ function parseWodText(text, catalog) {
   start += top.last + 1;
   // As linhas com * são recomendações do treinador; "1." ou "A)" são estações.
   const station = /^(?:(?:\d+[.)]|[a-f][).:])\s+|min(?:uto|ute)?s? ?\d+ ?(?:[:.)-](?! ?\d+ ?[:.)]) ?| (?=\d|rest|descanso|max|[a-z]{4}))|(?:odd|even|impar(?:es)?|par(?:es)?|min\w* (?:impar(?:es)?|par(?:es)?))(?: min\w*)? ?[:.)-] ?)(?=\S)/;
-  let kept = lines.slice(start).filter((l) => !/^\*/.test(l));
+  // Exceção: "* 200 m run after every round" é uma regra do treino.
+  let kept = lines.slice(start).map((l) => (/^\*.*\d.*\b(?:rounds?|rondas?)\b|^\*.*\b(?:rounds?|rondas?)\b.*\d/.test(l) && wpScan(l, aliases).length ? l.replace(/^\*+ ?/, '') : l))
+    .filter((l) => !/^\*/.test(l));
   // "min 1 - X, min 2 - X": minutos iguais são uma só estação.
   const each = kept.filter((l) => station.test(l)).map((l) => l.replace(station, '').trim());
   if (each.length > 1 && new Set(each).size === 1) {
@@ -560,13 +632,17 @@ function parseWodText(text, catalog) {
   let multi = 0;
   segs.forEach((s) => { if (/[a-z]/.test(s) && wpScan(s, aliases).length) multi++; });
 
-  segs.forEach((seg) => {
+  const alts = [];
+  let timed = false;
+  segs.forEach((seg, si) => {
     let times = null;
     let m = seg.match(/every (\d+(?:[.:]\d+)?) ?min[^\n]*? for (\d+)/);
     if (m) times = Math.round(Number(m[2]) / wpMinutes(m[1]));
     if ((m = seg.match(/for (\d+) min\w*,? every minute/))) times = Number(m[1]);
-    wpReadSegment(seg, aliases, unknown).forEach((mv) => {
+    wpReadSegment(seg, aliases, unknown, alts).forEach((mv) => {
+      mv.seg = si;
       if (times > 1) {
+        timed = true;
         if (mv.qty != null) { mv.scheme = (mv.scheme || mv.qty) + ' × ' + times; mv.qty *= times; mv.everyRound = false; }
         else if (mv.scheme) { if (multi > 1) mv.everyRound = false; if (mv.max) mv.of = times; }
         else { mv.qty = times; mv.everyRound = false; }   // "sprint a cada 2:30"
@@ -576,6 +652,27 @@ function parseWodText(text, catalog) {
   });
 
   let rounds = f.rounds;
+  // Partes com contas próprias, uma a seguir à outra.
+  const parts = !timed && multi > 1 && f.format !== 'amrap' ? segs.map((x) => wpFormat(x)) : [];
+  const joined = parts.some((x) => x.format === 'emom' || x.rounds) && !parts.some((x) => x.format === 'amrap' || x.interval);
+  if (joined) {
+    const per = parts.map((x) => (x.format === 'emom' ? x.rounds || (enumerated > 1 && x.capMin ? Math.floor(x.capMin / enumerated) : x.capMin) : x.rounds) || 1);
+    const names = parts.map((x, i) => (x.format === 'emom' ? 'EMOM' + (x.capMin ? ' de ' + x.capMin + ' min' : '') + ' (' + per[i] + ' rondas)' : per[i] + (per[i] === 1 ? ' ronda' : ' rondas')));
+    rounds = wpJoinParts(moves, per);
+    f.format = 'forTime'; f.capMin = f.timeCap; f.guessed = false;
+    notes.push('São partes seguidas: ' + names.join(' e depois ') + '. ' + (rounds ? 'Juntei tudo em ' + rounds + ' rondas; o' : 'Somei as rondas de cada uma; o') + ' tempo é o total.');
+  }
+  if (ladder && moves.length > 1) {
+    moves.forEach((mv, i) => {
+      const n = moves.length - i;
+      if (mv.qty == null) return;
+      Object.assign(mv, { scheme: mv.qty + ' × ' + n, qty: mv.qty * n, everyRound: false });
+    });
+    rounds = null;
+    notes.push('Rondas cumulativas: cada ronda acrescenta um exercício. São ' + moves.length + ' rondas, o primeiro faz-se ' + moves.length + ' vezes e o último uma.');
+  }
+  if (goal && goal.capMin) { f.capMin = goal.capMin; notes.push('Acaba às ' + goal.mv.qty + ' ou aos ' + goal.capMin + ' minutos.'); }
+  alts.forEach((a) => notes.push('O texto dá a escolher: ' + a.slice(0, -1).join(', ') + ' ou ' + a[a.length - 1] + '. Pus a primeira: podes trocar no registo.'));
   if (f.format === 'emom' && !goal) {
     const k = Math.max(1, enumerated);
     if (inferred && rounds && f.capMin === rounds) inferred = false;   // "20 rondas em 20 minutos": tudo no mesmo minuto
@@ -590,7 +687,7 @@ function parseWodText(text, catalog) {
     (pos) => stationOf[full.slice(0, pos).split('\n').length - 1]);
   // "3 rounds" seguido de 3 blocos diferentes: é uma passagem por cada bloco.
   const blocks = full.split(/\n{2,}/).filter((b) => wpScan(b, aliases).length > 1);
-  if (rounds > 1 && blocks.length === rounds && new Set(blocks).size > 1) {
+  if (!joined && rounds > 1 && blocks.length === rounds && new Set(blocks).size > 1) {
     notes.push('São ' + rounds + ' blocos diferentes: contei cada um uma vez.');
     rounds = null;
   }
@@ -606,6 +703,7 @@ function parseWodText(text, catalog) {
     });
   }
   // Em que minuto do EMOM cai cada movimento, para o mostrar assim.
+  moves.forEach((mv) => { delete mv.seg; });
   const stations = f.format === 'emom' && enumerated > 1 && segs.length === 1 ? enumerated : 0;
   if (stations) moves.forEach((mv) => { mv.mins = mv.at || (mv.a == null ? [] : [Math.max(0, stationOf[full.slice(0, mv.a).split('\n').length - 1])]); });
   const total = moves.find((mv) => mv.goal);
@@ -614,8 +712,11 @@ function parseWodText(text, catalog) {
   }
   const guess = Array.from(new Set(moves.filter((mv) => mv.unitGuess).map((mv) => wpBase1(mv.name))));
   if (guess.length) notes.push('O texto não diz se são calorias ou metros. Pus ' + guess.join(', ') + ': podes trocar no registo.');
-  if (f.guessed && moves.length) notes.push('O texto não diz o formato. Pus "For time".');
-  if (f.format === 'amrap' && /\d ?(?:x|rounds?|rondas?|sets?)\b[^\n]*\bamrap|amrap[^\n]*\d ?(?:x|rounds|rondas|sets)\b|\brest\b/.test(full)) {
+  // "21-15-9" sem mais nada é, por convenção, para tempo.
+  if (f.guessed && moves.length && !ladder && !moves.some((mv) => /^\d+(?:-\d+){2,}$/.test(mv.scheme || ''))) notes.push('O texto não diz o formato. Pus "For time".');
+  if (f.sets) {
+    notes.push('São ' + f.sets + ' × ' + f.each + ' min com pausa, ' + f.capMin + ' min de trabalho. ' + (f.goOn ? 'Continuas de onde paraste, por isso escreve o total de rondas.' : 'No resultado, soma as rondas de todos.'));
+  } else if (f.format === 'amrap' && /\d ?(?:x|rounds?|rondas?|sets?)\b[^\n]*\bamrap|amrap[^\n]*\d ?(?:x|rounds|rondas|sets)\b|\brest\b/.test(full)) {
     notes.push('Parece ter mais do que um AMRAP ou pausas: no resultado, soma as rondas de todos.');
   }
   if (f.interval && !goal) notes.push('Treino por intervalos: confirma o formato e o que conta como resultado.');
@@ -623,7 +724,7 @@ function parseWodText(text, catalog) {
 
   return {
     stations,
-    name: /hyrox/.test(lines.join('\n')) ? 'Hyrox' : '',
+    name: /hyrox/.test(lines.join('\n')) ? 'Hyrox' : quoted ? quoted[1].trim() : '',
     format: f.format, capMin: f.capMin, roundsPlanned: rounds,
     strength, movements: moves.map((mv) => { const c = Object.assign({}, mv); delete c.a; delete c.max; return c; }), unknown: Array.from(new Set(unknown)), notes, description: original
   };
@@ -668,13 +769,15 @@ function wpScan(t, aliases) {
   return out.sort((x, y) => x.a - y.a);
 }
 
-function wpReadSegment(seg, aliases, unknown) {
+function wpReadSegment(seg, aliases, unknown, alts) {
   const blank = (s) => ' '.repeat(s.length);
   // Descansos, relógios e rondas não são quantidades de movimentos.
   const t = seg
     .replace(/\brest\b[^\n.]*?(?:seconds?|secs?|minutes?|mins?|\ds|')(?: between \w+)?/g, blank)
     .replace(/\brest the remainder[^\n]*/g, blank)
     .replace(/against an? \d+[^\n:]*?clock/g, blank)
+    .replace(new RegExp('(?<=\\d ?(?:m|reps?)? )[12] ?x? ?(?=' + WP_DB + '\\b)', 'g'), blank)   // "60 m 2 DB …": são os halteres
+    .replace(new RegExp('(?<=[a-z] )[12] ?x? ?(?=' + WP_DB + '\\b *(?:\\n|$))', 'g'), '')
     .replace(/as many [^\n:]*?(?:of ?:|of\b|possible)/g, blank)
     .replace(/for max cals?\b|for max reps\b/g, blank)
     .replace(new RegExp(WP_CAP_AFTER, 'g'), blank).replace(new RegExp(WP_CAP_BEFORE, 'g'), blank)
@@ -710,7 +813,18 @@ function wpReadSegment(seg, aliases, unknown) {
     from = h.b;
 
     // "500 m Row or 500 m Ski": fica a primeira opção.
-    if (out.length && /^\s*(?:or|ou)\b/.test(pre)) return;
+    // "10 bar muscle ups / 7 ring muscle ups" e "ski/row/bike" também.
+    const prevMv = out[out.length - 1];
+    const kin = (n) => (/ (?:Cals|Meters)$/.test(n) ? 'máquina' : (n.match(/(?:Muscle|Pull|Push)-?\s?up|Dip$/i) || [''])[0].toLowerCase().replace(/\W/g, ''));
+    const thisName = machine ? h.al.name.split('|')[/Meters$/.test(prevMv ? prevMv.name : '') ? 0 : 1].slice(2) : h.al.name;
+    if (prevMv && (/^[^\S\n]*(?:or|ou)\b[^\n]*$/.test(pre) || (/^[^\S\n]*\/[^\n]*$/.test(pre) && kin(thisName) && kin(thisName) === kin(prevMv.name)))) {
+      const n = (pre.match(/\d+/) || [''])[0];
+      const last = alts && alts[alts.length - 1];
+      const label = (n ? n + ' ' : '') + wpBase1(thisName);
+      if (last && last.of === prevMv) last.push(label);
+      else if (alts) { const a = [(prevMv.qty != null && n ? prevMv.qty + ' ' : '') + wpBase1(prevMv.name), label]; a.of = prevMv; alts.push(a); }
+      return;
+    }
     if (/^\s*weights?\b/.test(post)) return;
 
     // Quantidade: o último número antes do movimento.
@@ -780,6 +894,9 @@ function wpReadSegment(seg, aliases, unknown) {
         if (r) qty = Number(r[1]);
       }
     }
+    // "100/80 kg or 50% 1RM": fica a carga, e a % aparece ao lado.
+    const orPct = kg != null && post.slice(used).match(/^[^\S\n]*(?:or|ou)[^\S\n]*(\d{2,3}) ?%(?: ?(?:of |do |de )?(?:1 ?)?(?:rm|pr)\b)?/);
+    if (orPct) used += orPct[0].length;
     // "@ 60%" do máximo: a app converte em kg com o teu RM.
     let pct = null, pcts = null;
     const pr = !cardio && kg == null && post.match(/^[^\d\n]{0,12}(\d{2,3}(?:[.,]5)?)-(\d{2,3}(?:[.,]5)?)%(?:\s*(?:of |do |de )?(?:1 ?)?(?:rm|pr)\b)?/);
@@ -800,8 +917,12 @@ function wpReadSegment(seg, aliases, unknown) {
     }
     if (/buy ?in|cash ?out/.test(pre)) every = false;
     out.push({ name, category: h.al.cat || 'other', unit: h.al.unit || 'reps', qty, weightKg: kg, everyRound: every, scheme: sch, a: h.a, max: max && qty == null });
+    if (qty != null && /^m(?!ax)/.test(unit || '') && !h.al.unit) out[out.length - 1].unit = 'm';
     if (pct) out[out.length - 1].pct = pct;
     if (pcts) out[out.length - 1].pcts = pcts;
+    if (orPct) out[out.length - 1].orPct = Number(orPct[1]);
+    // "60 cals" sem máquina, depois de "ski/row/bike": é a mesma escolha.
+    if (!h.txt && alts) { const a = alts.find((x) => /Cals$/.test(x.of.name)); if (a) out[out.length - 1].name = a.of.name; }
     if (unitGuess) out[out.length - 1].unitGuess = true;
   });
 
@@ -866,7 +987,7 @@ const wpSetKg = (s, base) => (s.kg != null ? s.kg : wpPctKg(s.lead ? wpBase(s.le
 /* "75% 75 kg · 80% 80 kg · 85% 85 kg" */
 const wpPctTxt = (p) => dec(p, p % 1 ? 1 : 0) + '%';
 const wpRangeKgs = (pcts, base) => pcts.map((p) => ({ p, kg: wpPctKg(base, p) }));
-const wpRangeHtml = (pcts, base) => '<small class="wp-cx wp-range">' + wpRangeKgs(pcts, base).map((x) => '<span>' + wpPctTxt(x.p) +
+const wpRangeHtml = (pcts, base, plus) => '<small class="wp-cx wp-range">' + wpRangeKgs(pcts, base).map((x, i) => '<span>' + wpPctTxt(x.p) + (plus && i === pcts.length - 1 ? '+' : '') +
   (x.kg != null ? ' <strong>' + kgTxt(x.kg, 1, 0) + ' kg</strong>' : '') + '</span>').join('') + '</small>';
 /* Curto, para o registo e o botão: "75–85 kg". */
 function wpRangeShort(pcts, base) {
@@ -877,11 +998,13 @@ function wpRangeShort(pcts, base) {
 /* Séries seguidas iguais numa linha só: "3 × 5 · 75% · 82,5 kg". */
 function wpSetGroups(g, base) {
   const out = [];
-  g.sets.forEach((s) => {
-    const kg = wpSetKg(s, base);
+  g.sets.forEach((raw) => {
+    // O segundo movimento do complexo não repete o intervalo: já está no primeiro.
+    const s = raw.lead && raw.pcts ? { reps: raw.reps, scheme: raw.scheme, cx: raw.cx, lead: raw.lead } : raw;
+    const kg = s.lead && raw.pcts ? null : wpSetKg(s, base);
     const last = out[out.length - 1];
-    if (last && last.reps === s.reps && last.pct === s.pct && last.kg === kg && last.scheme === s.scheme && String(last.pcts) === String(s.pcts)) last.n++;
-    else out.push({ n: 1, reps: s.reps, pct: s.pct, kg, scheme: s.scheme, cx: s.cx, pcts: s.pcts, lead: s.lead });
+    if (last && last.reps === s.reps && last.pct === s.pct && last.kg === kg && last.scheme === s.scheme && String(last.pcts) === String(s.pcts) && !!last.plus === !!s.plus) last.n++;
+    else out.push({ n: 1, reps: s.reps, pct: s.pct, kg, scheme: s.scheme, cx: s.cx, pcts: s.pcts, plus: s.plus, lead: s.lead });
   });
   return out;
 }
@@ -894,8 +1017,8 @@ function wpStrengthHtml(list) {
     const usesPct = g.sets.some((s) => s.pct && !s.lead);
     return '<div class="wp-row wp-lift"><b>' + escapeHtml(ex ? ex.name : g.name) + (ex ? '' : ' <em>novo</em>') +
       (usesPct && base ? '<small>' + escapeHtml(base.txt) + '</small>' : '') + '</b><span>' +
-      wpSetGroups(g, base).map((x) => '<span>' + x.n + ' × ' + x.reps + (x.pct && !x.pcts ? ' · ' + wpPctTxt(x.pct) : '') +
-        (x.pcts ? (x.lead ? '' : wpRangeHtml(x.pcts, base)) : x.kg != null ? ' <strong>' + kgTxt(x.kg, 1, 0) + ' kg</strong>' : '') + (x.scheme ? '<small class="wp-cx">' + escapeHtml(x.scheme) + '</small>' : '') + '</span>').join('') +
+      wpSetGroups(g, base).map((x) => '<span>' + x.n + ' × ' + x.reps + (x.pct && !x.pcts ? ' · ' + wpPctTxt(x.pct) + (x.plus ? ' ou mais' : '') : '') +
+        (x.pcts ? (x.lead ? '' : wpRangeHtml(x.pcts, base, x.plus)) : x.kg != null ? ' <strong>' + kgTxt(x.kg, 1, 0) + ' kg</strong>' : '') + (x.scheme ? '<small class="wp-cx">' + escapeHtml(x.scheme) + '</small>' : '') + '</span>').join('') +
       '</span></div>' +
       (usesPct && !base ? '<div class="wp-rm"><span>Para dizer os kg, falta o teu RM:</span><input type="number" inputmode="decimal" min="0" step="0.5" placeholder="kg" aria-label="RM de ' + escapeHtml(g.name) + '">' +
         '<button type="button" class="btn-secondary" data-wp-rm="' + escapeHtml(g.name) + '">Guardar RM</button></div>' : '');
@@ -915,6 +1038,14 @@ async function saveWpRm(btn) {
   toast('RM guardado');
 }
 
+/* "60 m burpee broad jump" quando no teu catálogo esse movimento se conta em
+ * repetições: 60 m não são 60 reps, por isso a distância fica como nota. */
+function wpAsMetres(m) {
+  const ex = wpExerciseFor(m.name);
+  return ex && m.unit === 'm' && m.qty != null && exerciseUnit(ex.id) === 'reps'
+    ? Object.assign({}, m, { qty: null, scheme: m.everyRound || !m.scheme ? m.qty + ' m' : m.scheme + ' m' }) : m;
+}
+
 function wpPreviewHtml(p) {
   const strength = wpStrengthHtml(p.strength);
   if (!p.movements.length && p.strength.length) {
@@ -931,7 +1062,8 @@ function wpPreviewHtml(p) {
   // O que vai ser pedido no fim, conforme o formato.
   const ask = p.format === 'amrap' ? 'No registo escreves as rondas completas e as reps a mais.'
     : p.format === 'forTime' ? (p.capMin ? 'No registo escreves o tempo, ou as reps feitas se bateres no cap.' : 'Sem time cap: no registo escreves só o tempo.') : '';
-  const row = (m) => {
+  const row = (raw) => {
+    const m = wpAsMetres(raw);
     const ex = wpExerciseFor(m.name);
     const unit = ex ? exerciseUnit(ex.id) : m.unit;
     const pctKg = m.pct ? wpPctKg(wpBase(m.name), m.pct) : null;
@@ -939,7 +1071,8 @@ function wpPreviewHtml(p) {
       escapeHtml((m.scheme || (m.qty == null ? '—' : m.qty)) + (m.pcts ? '' : ' · ' + m.pct + '%')) + (m.pcts ? wpRangeHtml(m.pcts, wpBase(m.name)) + (pctKg ? '' : ' <small>falta o RM</small>') : pctKg ? ' <strong>' + kgTxt(pctKg, 1, 0) + ' kg</strong>' : ' <small>falta o RM</small>') + '</span></div>';
     const qty = m.perRound ? 'máx' + (p.stations ? '' : ' por ronda') + (m.goal && !p.stations ? ', até ' + m.goal : '') : m.qty == null ? (m.scheme || '—') : (m.scheme && m.scheme !== m.qty + '"' ? m.scheme + ' = ' : '') + m.qty + (UNITS[unit] ? ' ' + UNITS[unit] : '');
     return '<div class="wp-row"><b>' + escapeHtml(wpBase1(ex ? ex.name : m.name)) + (ex ? '' : ' <em>novo</em>') + '</b><span>' +
-      escapeHtml(qty + (m.weightKg != null ? ' · ' + kgTxt(m.weightKg, 1, 0) + ' kg' : '')) + '</span></div>';
+      escapeHtml(qty + (m.weightKg != null ? ' · ' + kgTxt(m.weightKg, 1, 0) + ' kg' : '')) +
+      (m.orPct ? '<small class="wp-cx">ou ' + m.orPct + '% do RM' + (wpPctKg(wpBase(m.name), m.orPct) ? ' = ' + kgTxt(wpPctKg(wpBase(m.name), m.orPct), 1, 0) + ' kg' : '') + '</small>' : '') + '</span></div>';
   };
   // Num EMOM com minutos diferentes, um bloco por minuto, como no quadro.
   const total = p.movements.find((m) => m.goal);
@@ -1015,7 +1148,7 @@ async function usePastedWod() {
   $('#f-wod-cap').value = p.capMin != null ? p.capMin : '';
   $('#f-wod-rounds-planned').value = p.roundsPlanned != null ? p.roundsPlanned : '';
   $('#f-wod-desc').value = p.description;
-  wodMovements = p.movements.map((m) => ({
+  wodMovements = p.movements.map(wpAsMetres).map((m) => ({
     exerciseId: wpExerciseFor(m.name).id, qty: m.qty, weightKg: m.weightKg != null ? m.weightKg : wpPctKg(wpBase(m.name), m.pct),
     everyRound: m.everyRound, scheme: m.scheme, ...wodMoveExtras(m)
   }));
@@ -1032,7 +1165,7 @@ async function usePastedWod() {
 function wpRangeNote(g, base) {
   const seen = new Set();
   return g.sets.filter((s) => s.pcts && !s.lead && !seen.has(String(s.pcts)) && seen.add(String(s.pcts)))
-    .map((s) => wpRangeKgs(s.pcts, base).map((x) => wpPctTxt(x.p) + (x.kg != null ? ' = ' + kgTxt(x.kg, 1, 0) + ' kg' : '')).join(' · ')).join('\n') || null;
+    .map((s) => wpRangeKgs(s.pcts, base).map((x, i) => wpPctTxt(x.p) + (s.plus && i === s.pcts.length - 1 ? '+' : '') + (x.kg != null ? ' = ' + kgTxt(x.kg, 1, 0) + ' kg' : '')).join(' · ')).join('\n') || null;
 }
 
 /* A força colada entra no bloco Força. Um exercício que já lá tenhas posto à
